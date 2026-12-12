@@ -5,6 +5,8 @@ start, duration), such as a line of the Prime-Cam season schedule. FYST's
 planner runs directly: no scheduler, calibrations or wait for the field's pass.
 To let FYST choose the time, use patch-to-ecsv with az_min/az_max.
 
+Writes schedule.ecsv and fyst_trajectory.ecsv. Use --debug to save report.json.
+
 Examples (from the repository root):
   window-ces-to-ecsv \
       --window-file examples/windows/deep56_e50_rising.yaml \
@@ -26,13 +28,12 @@ YAML keys (see examples/windows/):
 
 import argparse
 from collections.abc import Mapping
-import json
 import math
 import os
 from pathlib import Path
 from tempfile import gettempdir
 
-from ._common import checkout_root, configure_serial
+from ._common import checkout_root, configure_serial, finish_generation, generation_warnings
 
 
 REPO = checkout_root()
@@ -132,7 +133,10 @@ def main():
         "--iers-file", type=Path, help="Offline IERS-A table; defaults to Astropy bundled data",
     )
     parser.add_argument(
-        "--overwrite", action="store_true", help="Allow replacing this command's three output files",
+        "--debug", action="store_true", help="Also save report.json and print the report",
+    )
+    parser.add_argument(
+        "--overwrite", action="store_true", help="Replace generation outputs and remove stale diagnostics",
     )
     args = parser.parse_args()
     for name in ("duration_s", "sample_rate", "max_block_s"):
@@ -151,7 +155,9 @@ def main():
         args.output_dir.expanduser().resolve()
         if args.output_dir else (REPO or Path.cwd()) / "output/generated" / window_path.stem
     )
-    outputs = [folder / name for name in ("schedule.ecsv", "fyst_trajectory.ecsv", "report.json")]
+    from fyst_to_toast.generate import OUTPUT_NAMES, generate_window_ces
+
+    outputs = [folder / name for name in OUTPUT_NAMES]
     if not args.overwrite and any(path.exists() for path in outputs):
         parser.error("Outputs exist; choose a new --output-dir or specify --overwrite.")
     iers_path = args.iers_file.expanduser().resolve() if args.iers_file else None
@@ -169,7 +175,6 @@ def main():
     from astropy.coordinates import solar_system_ephemeris
     from astropy.time import Time
     from astropy.utils import iers
-    from fyst_to_toast.generate import generate_window_ces
 
     iers.conf.auto_download = False
     # Offline runs may use bundled predictions older than Astropy's age limit.
@@ -183,17 +188,15 @@ def main():
     try:
         if iers_path is not None:
             iers.earth_orientation_table.set(iers.IERS_A.open(str(iers_path)))
-        report = generate_window_ces(
-            folder, **window, start=start, duration_s=args.duration_s,
-            max_block_s=args.max_block_s,
-            iers_file=iers_path, overwrite=args.overwrite,
-        )
+        with generation_warnings(args.debug):
+            report = generate_window_ces(
+                folder, **window, start=start, duration_s=args.duration_s,
+                max_block_s=args.max_block_s,
+                iers_file=iers_path, overwrite=args.overwrite, debug=args.debug,
+            )
     except (ValueError, TypeError, OSError) as error:
         parser.error(f"Window {window_path}: {error}")
-    report["iers_auto_max_age"] = iers.conf.auto_max_age
-    (folder / "report.json").write_text(json.dumps(report, indent=2) + "\n")
-    print(json.dumps(report, indent=2))
-    print(f"Output: {folder}")
+    finish_generation(report, folder, debug=args.debug)
 
 
 if __name__ == "__main__":

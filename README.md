@@ -43,6 +43,12 @@ save-trajectory-h5 "$RUN_DIR/fyst_trajectory.ecsv"  # writes $RUN_DIR/hdf5/
 The `ces`, `daisy` and `pong` shortcuts use templates in the source checkout.
 With a wheel, use `patch-to-ecsv --patch-file PATH --start UTC`.
 
+Both generators write `schedule.ecsv` and `fyst_trajectory.ecsv`. The H5 writer
+saves one file per block and a `files.json` manifest for SimFYST. Each command
+prints a one-line summary. FYST warnings remain visible on stderr.
+Add `--debug` for detailed output, JSON reports and the full timeline for patches.
+See [output files and overwrite rules](docs/usage.md#output-files).
+
 ## Documentation
 
 - [Usage](docs/usage.md): patch YAML, options, Python API, loading the Observations, conventions, examples

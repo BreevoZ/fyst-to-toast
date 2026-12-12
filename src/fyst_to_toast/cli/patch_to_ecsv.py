@@ -5,6 +5,9 @@ azimuth window (scan_params az_min/az_max), pong or daisy, with optional
 calibrations and an optional Prime-Cam module. To replay a given observing-plan
 row at its own start time, use window-ces-to-ecsv instead.
 
+Writes schedule.ecsv and fyst_trajectory.ecsv for scheduled science.
+Use --debug to save full_timeline.ecsv and report.json even if no science runs.
+
 Examples (from the repository root):
   patch-to-ecsv ces  # or daisy, pong
   patch-to-ecsv --patch-file examples/patches/ces.yaml \
@@ -33,13 +36,12 @@ Call native APIs and save their arrays without rescheduling, splitting, or resam
 
 import argparse
 from collections.abc import Mapping
-import json
 import math
 import os
 from pathlib import Path
 from tempfile import gettempdir
 
-from ._common import checkout_root, configure_serial
+from ._common import checkout_root, configure_serial, finish_generation, generation_warnings
 
 
 REPO = checkout_root()
@@ -126,7 +128,10 @@ def main():
         "--iers-file", type=Path, help="Offline IERS-A table; defaults to Astropy bundled data"
     )
     parser.add_argument(
-        "--overwrite", action="store_true", help="Allow replacing this command's four output files"
+        "--debug", action="store_true", help="Also save full_timeline.ecsv and report.json and print the report",
+    )
+    parser.add_argument(
+        "--overwrite", action="store_true", help="Replace generation outputs and remove stale diagnostics",
     )
     args = parser.parse_args()
     if (args.case is None) == (args.patch_file is None):
@@ -191,30 +196,24 @@ def main():
         parser.error(f"Cannot parse UTC start: {error}")
     overhead_model = default_overhead() if args.with_calibrations else science_only_overhead()
     try:
-        report = generate_trajectory(
-            patch,
-            folder,
-            start=start,
-            duration_s=args.duration_s,
-            sample_rate_hz=args.sample_rate,
-            iers_file=iers_path,
-            overwrite=args.overwrite,
-            overhead_model=overhead_model,
-            detector_label=label,
-        )
+        with generation_warnings(args.debug):
+            report = generate_trajectory(
+                patch,
+                folder,
+                start=start,
+                duration_s=args.duration_s,
+                sample_rate_hz=args.sample_rate,
+                iers_file=iers_path,
+                overwrite=args.overwrite, debug=args.debug,
+                overhead_model=overhead_model,
+                detector_label=label,
+            )
     except ValueError as error:
         # FYST uses a plain ValueError for the scheduler's sample interval limit.
         if not str(error).startswith("patches whose sample interval is under the Go TCS /path minimum of "):
             raise
         parser.error(str(error))
-    report["iers_auto_max_age"] = iers.conf.auto_max_age
-    (folder / "report.json").write_text(json.dumps(report, indent=2) + "\n")
-    if report["status"] == "no_science":
-        raise SystemExit(
-            f"No science in this window; saved full_timeline.ecsv and {folder / 'report.json'}"
-        )
-    print(json.dumps(report, indent=2))
-    print(f"Output: {folder}")
+    finish_generation(report, folder, debug=args.debug)
 
 
 if __name__ == "__main__":

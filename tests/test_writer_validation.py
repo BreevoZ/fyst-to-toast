@@ -104,6 +104,36 @@ def run_checker(monkeypatch, *args):
     runpy.run_path(str(ROOT / path), run_name="__main__")
 
 
+def test_writer_debug_then_default_overwrite(tmp_path, monkeypatch, capfd):
+    from toast.utils import Environment
+
+    _, source = input_table(tmp_path)
+    folder = tmp_path / "hdf5"
+    folder.mkdir()
+    report_path = folder / "writer_report.json"
+    report_path.write_bytes(b"stale")
+    with pytest.raises(SystemExit) as error:
+        run_writer(monkeypatch, source)
+    assert error.value.code == 2
+    assert report_path.read_bytes() == b"stale"
+    assert list(folder.iterdir()) == [report_path]
+
+    run_writer(monkeypatch, source, "--debug", "--overwrite")
+    assert "File manifest:" in capfd.readouterr().out
+    files = json.loads((folder / "files.json").read_text())
+    assert json.loads(report_path.read_text())["files"] == files
+    before = {name: (folder / name).read_bytes() for name in [*files, "files.json"]}
+    other = folder / "other.h5"
+    other.write_bytes(b"keep")
+    level = Environment.get().log_level()
+    run_writer(monkeypatch, source, "--overwrite")
+    assert capfd.readouterr().out == f"written | 1 H5 file | 10 samples | {folder}\n"
+    assert Environment.get().log_level() == level
+    assert not report_path.exists()
+    assert other.read_bytes() == b"keep"
+    assert before == {name: (folder / name).read_bytes() for name in before}
+
+
 @pytest.mark.parametrize("damage", list(ERRORS))
 @pytest.mark.parametrize("second_block", [False, True])
 def test_writer_rejects_unloadable_input_before_any_output(tmp_path, monkeypatch, capsys,

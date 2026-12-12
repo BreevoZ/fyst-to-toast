@@ -6,14 +6,16 @@ Examples (from the repository root, after generating a CES run):
       --output-dir output/ces_hdf5 --overwrite
 
 Reads fyst_trajectory.ecsv and schedule.ecsv beside it (or --schedule PATH).
-Writes hdf5/ beside the trajectory unless --output-dir is supplied.
+Writes one H5 per block and files.json in hdf5/ beside the trajectory unless
+--output-dir is supplied. Use --debug to save writer_report.json.
 
 Adapted from the author's earlier local FYST example (source SHA-256 ca2c9b3e…).
 Preserve native blocks, samples, five illustrative detectors, and the TOAST SaveHDF5 schema.
-This command is independent of SimFYST and only writes H5 files from existing trajectories.
+This command converts existing trajectories independently of SimFYST.
 """
 
 import argparse
+from contextlib import contextmanager
 import hashlib
 import json
 import os
@@ -22,6 +24,23 @@ from pathlib import Path
 from tempfile import gettempdir
 
 from ._common import configure_serial
+
+
+@contextmanager
+def _writer_logging(debug):
+    """Keep TOAST warnings but omit per-file INFO messages in summary mode."""
+    from toast.utils import Environment
+
+    env = Environment.get()
+    level = env.log_level()
+    if debug or level not in ("INFO", "DEBUG", "VERBOSE"):
+        yield
+        return
+    env.set_log_level("WARNING")
+    try:
+        yield
+    finally:
+        env.set_log_level(level)
 
 
 def read_site_metadata(schedule):
@@ -64,6 +83,10 @@ def parse_args():
         type=float,
         default=0.0,
         help="Constant local boresight roll for legacy ECSV only; default 0 deg",
+    )
+    parser.add_argument(
+        "--debug", action="store_true",
+        help="Also save writer_report.json and print detailed output",
     )
     parser.add_argument(
         "--overwrite",
@@ -172,22 +195,31 @@ def main():
         parser.error(
             "Outputs exist; choose a new --output-dir or specify --overwrite."
         )
-    if source in expected_paths or schedule in expected_paths:
+    if (source in expected_paths or schedule in expected_paths
+            or (args.iers_file and args.iers_file.expanduser().resolve() in expected_paths)):
         parser.error("Outputs must not overwrite input files")
     folder.mkdir(parents=True, exist_ok=True)
 
     site_name, latitude, longitude, height = read_site_metadata(schedule)
-    files = write_trajectory_blocks(
-        samples,
-        site_name=site_name,
-        latitude_deg=latitude,
-        longitude_deg=longitude,
-        height_m=height,
-        output_dir=folder,
-        source_sha256=source_hash,
-        roll_deg=args.roll_deg,
-    )
+    report_path = folder / "writer_report.json"
+    if args.overwrite:
+        report_path.unlink(missing_ok=True)
+    with _writer_logging(args.debug):
+        files = write_trajectory_blocks(
+            samples,
+            site_name=site_name,
+            latitude_deg=latitude,
+            longitude_deg=longitude,
+            height_m=height,
+            output_dir=folder,
+            source_sha256=source_hash,
+            roll_deg=args.roll_deg,
+        )
     (folder / "files.json").write_text(json.dumps(files, indent=2) + "\n")
+    if not args.debug:
+        print(f"written | {len(files)} H5 file{'' if len(files) == 1 else 's'} "
+              f"| {len(samples)} samples | {folder}")
+        return
     report = {
         "status": "written",
         "schema": "TOAST Observation HDF5",
@@ -212,7 +244,7 @@ def main():
             else None
         ),
     }
-    (folder / "writer_report.json").write_text(json.dumps(report, indent=2) + "\n")
+    report_path.write_text(json.dumps(report, indent=2) + "\n")
     print(
         f"Written: {len(files)} blocks → {len(files)} TOAST H5 files, {len(samples)} samples."
     )

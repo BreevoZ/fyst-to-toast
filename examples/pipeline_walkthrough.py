@@ -369,7 +369,7 @@ def run(args):
     generated = generate_trajectory(
         patch, generation, start=quickstart.DEFAULT_START[args.case],
         duration_s=args.duration_s, sample_rate_hz=args.sample_rate,
-        iers_file=iers.IERS_A_FILE, overwrite=args.overwrite,
+        iers_file=iers.IERS_A_FILE, overwrite=args.overwrite, debug=True,
     )
     if generated["status"] != "complete":
         raise RuntimeError(f"No science in this window; inspect {generation}/full_timeline.ecsv and increase --duration-s.")
@@ -411,7 +411,7 @@ def run(args):
 
     step(3, "Adapter writer → native TOAST SaveHDF5", f"{source} → {writer_dir}/*.h5", "One file per native block, 5 illustrative detectors")
     command = [sys.executable, "-m", "fyst_to_toast.cli.save_trajectory_h5", str(source),
-               "--output-dir", str(writer_dir), "--iers-file", str(iers.IERS_A_FILE)]
+               "--output-dir", str(writer_dir), "--iers-file", str(iers.IERS_A_FILE), "--debug"]
     if args.overwrite:
         command.append("--overwrite")
     print("Reuse CLI site loading / validation via subprocess:", shlex.join(command))

@@ -31,6 +31,11 @@ def sha256(path):
     return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 
 
+def is_fyst_warning(category):
+    """Identify FYST warnings for reporting and CLI display."""
+    return category.__module__.split(".", 1)[0] == "fyst_trajectories"
+
+
 @contextmanager
 def _capture_fyst_warnings():
     """Record warnings that pass caller filters, forwarding their normal display."""
@@ -38,7 +43,7 @@ def _capture_fyst_warnings():
     original_showwarning = warnings.showwarning
 
     def showwarning(message, category, filename, lineno, file=None, line=None):
-        if category.__module__.split(".", 1)[0] == "fyst_trajectories":
+        if is_fyst_warning(category):
             key = (category.__name__, str(message))
             if key not in entries:
                 entry = {"category": key[0], "message": key[1], "count": 0}
@@ -141,16 +146,19 @@ def generate_observing_timeline(patch, start, duration_s, overhead_model=None):
     )
 
 
-def write_timeline_ecsv(timeline, output_dir):
-    """Write the full timeline and science-only schedule with native FYST IO.
+def write_timeline_ecsv(timeline, output_dir, *, include_full=True):
+    """Write the science schedule and optionally the full timeline with native FYST IO.
 
     Return the schedule path, or None when FYST scheduled no science.
     """
     from fyst_trajectories.overhead import write_timeline
 
+    if not include_full and not timeline.science_blocks:
+        return None
     folder = Path(output_dir)
     folder.mkdir(parents=True, exist_ok=True)
-    write_timeline(timeline, folder / "full_timeline.ecsv")
+    if include_full:
+        write_timeline(timeline, folder / "full_timeline.ecsv")
     if not timeline.science_blocks:
         return None
     source = folder / "schedule.ecsv"
@@ -340,6 +348,7 @@ def generate_trajectory(
     detector_label=None,
     iers_file=None,
     overwrite=False,
+    debug=False,
 ):
     """Generate artifacts from a FYST ObservingPatch and return their report.
 
@@ -353,7 +362,9 @@ def generate_trajectory(
 
     IERS / ephemeris configuration belongs to the caller. ``iers_file`` records
     the caller's selected table and hash; it does not install that table.
-    With no science, only the full timeline and a no_science report are written.
+    By default write only the science schedule and trajectory, or nothing if
+    no science is scheduled. With ``debug=True``, also save the full timeline and
+    report, including for a no-science run. Always return the full report.
     ``sample_rate_hz`` overrides the timestep on a copy, leaving ``patch``
     unchanged. If omitted, use the patch timestep or FYST's default.
     Optional ``detector_label`` records the module name in the report and schedule.
@@ -400,14 +411,16 @@ def generate_trajectory(
             # A no-science run must not leave a stale trajectory; never touch H5.
             for path in outputs:
                 path.unlink(missing_ok=True)
-        source = write_timeline_ecsv(timeline, folder)
+        source = write_timeline_ecsv(timeline, folder, include_full=debug)
         report_path = folder / "report.json"
         if source is None:
             report["status"] = "no_science"
-            report_path.write_text(json.dumps(report, indent=2) + "\n")
+            if debug:
+                report_path.write_text(json.dumps(report, indent=2) + "\n")
             return report
         report["source_schedule_sha256"] = sha256(source)
-        report_path.write_text(json.dumps(report, indent=2) + "\n")
+        if debug:
+            report_path.write_text(json.dumps(report, indent=2) + "\n")
 
         science_timeline, pairs = reconstruct_trajectories(source, timeline.science_blocks)
         samples = build_trajectory_table(
@@ -424,7 +437,8 @@ def generate_trajectory(
         }
         report["total_science_samples"] = len(samples)
         report["status"] = "complete"
-        report_path.write_text(json.dumps(report, indent=2) + "\n")
+        if debug:
+            report_path.write_text(json.dumps(report, indent=2) + "\n")
         return report
 
 
@@ -489,6 +503,7 @@ def generate_window_ces(
     field=None,
     iers_file=None,
     overwrite=False,
+    debug=False,
 ):
     """Export a native fixed-azimuth-window CES without running the scheduler.
 
@@ -504,7 +519,9 @@ def generate_window_ces(
 
     The schedule records the commanded boresight envelope and the inputs
     for FYST's ``schedule_to_trajectories`` to replay the whole scan.
-    No full_timeline.ecsv is written. IERS / ephemeris configuration belongs to
+    Always return the full report. Only ``debug=True`` writes report.json
+    alongside the schedule and trajectory. No full timeline is written.
+    IERS / ephemeris configuration belongs to
     the caller; ``iers_file`` only records the selected table and its hash.
     """
     import numpy as np
@@ -528,9 +545,8 @@ def generate_window_ces(
         sampling["timestep"] = 1.0 / sample_rate_hz
     start = Time(start, scale="utc", precision=3)
     folder = Path(output_dir).expanduser().resolve()
-    outputs = [folder / name for name in (
-        "schedule.ecsv", "fyst_trajectory.ecsv", "report.json",
-    )]
+    # A window can replace a patch run in the same folder.
+    outputs = [folder / name for name in OUTPUT_NAMES]
     if not overwrite and any(path.exists() for path in outputs):
         raise FileExistsError("Outputs exist; choose a new output_dir or specify overwrite.")
     iers_path = Path(iers_file).expanduser().resolve() if iers_file else None
@@ -618,5 +634,6 @@ def generate_window_ces(
         report["total_science_samples"] = len(samples)
         report["science_blocks"] = samples.meta[schema.ECSV_BLOCKS]
         report["source_schedule_sha256"] = sha256(source)
-        (folder / "report.json").write_text(json.dumps(report, indent=2) + "\n")
+        if debug:
+            (folder / "report.json").write_text(json.dumps(report, indent=2) + "\n")
         return report

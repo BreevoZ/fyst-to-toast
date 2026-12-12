@@ -143,7 +143,7 @@ def test_report_overhead_presets(tmp_path, quickstart, selection, preset):
     with iers.conf.set_temp("auto_download", False), solar_system_ephemeris.set("builtin"):
         report = generate_trajectory(
             quickstart.example_patch("ces"), tmp_path,
-            start=quickstart.DEFAULT_START["ces"], duration_s=1, overhead_model=model,
+            start=quickstart.DEFAULT_START["ces"], duration_s=1, overhead_model=model, debug=True,
         )
     assert report["status"] == "no_science"
     assert report["overhead_preset"] == preset
@@ -159,10 +159,45 @@ def test_explicit_science_only_generation(tmp_path, quickstart):
             overhead_model=science_only_overhead(),
         )
     assert report["status"] == "complete"
+    assert {p.name for p in tmp_path.iterdir()} == {"schedule.ecsv", "fyst_trajectory.ecsv"}
     assert report["overhead_preset"] == "science_only"
     assert report["block_counts"].get("calibration", 0) == 0
     samples = QTable.read(tmp_path / "fyst_trajectory.ecsv")
     assert len(samples) == report["total_science_samples"] > 0
+
+
+@pytest.mark.parametrize("duration", [1, 1800])
+def test_patch_debug_then_default_overwrite(tmp_path, quickstart, duration):
+    patch = quickstart.example_patch("ces")
+    folder = tmp_path / "run"
+    options = dict(start=quickstart.DEFAULT_START["ces"], duration_s=duration,
+                   overhead_model=science_only_overhead())
+    with iers.conf.set_temp("auto_download", False), solar_system_ephemeris.set("builtin"):
+        default = generate_trajectory(patch, folder, **options)
+        if duration == 1:
+            assert default["status"] == "no_science"
+            assert not folder.exists()
+        debug = generate_trajectory(patch, folder, **options, debug=True, overwrite=True)
+        assert (folder / "report.json").is_file()
+        assert (folder / "full_timeline.ecsv").is_file()
+        other = folder / "unrelated.h5"
+        other.write_bytes(b"keep")
+        assert generate_trajectory(patch, folder, **options, overwrite=True) == debug == default
+    expected = {"unrelated.h5"}
+    if duration != 1:
+        expected.update(("schedule.ecsv", "fyst_trajectory.ecsv"))
+    assert {p.name for p in folder.iterdir()} == expected
+    assert other.read_bytes() == b"keep"
+
+
+@pytest.mark.parametrize("name", ["report.json", "full_timeline.ecsv"])
+def test_patch_default_refuses_stale_diagnostics(tmp_path, quickstart, name):
+    stale = tmp_path / name
+    stale.write_bytes(b"keep")
+    with pytest.raises(FileExistsError, match="Outputs exist"):
+        generate_trajectory(quickstart.example_patch("ces"), tmp_path,
+                            start=quickstart.DEFAULT_START["ces"], duration_s=1)
+    assert stale.read_bytes() == b"keep"
 
 
 @pytest.mark.parametrize("rate", [0, -1, np.nan, np.inf, -np.inf])
@@ -378,7 +413,7 @@ def export_patch(tmp_path, quickstart):
             patch = replace(patch, detector_offset=offset)
         report = generate_trajectory(
             patch, tmp_path, start=quickstart.DEFAULT_START[case], duration_s=duration_s,
-            sample_rate_hz=sample_rate_hz, overhead_model=science_only_overhead(),
+            sample_rate_hz=sample_rate_hz, overhead_model=science_only_overhead(), debug=True,
         )
         assert report["status"] == "complete"
         return patch, QTable.read(tmp_path / "fyst_trajectory.ecsv"), report

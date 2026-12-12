@@ -10,6 +10,31 @@ Both generators default to `output/generated/<case or YAML stem>/` under the sou
 checkout for editable installs, or under the current directory for wheel installs.
 Use `--output-dir` to choose another location.
 
+## Output files
+
+| Command | Default files | Extra files with `--debug` |
+|---|---|---|
+| `patch-to-ecsv` | `schedule.ecsv`, `fyst_trajectory.ecsv` | `full_timeline.ecsv`, `report.json` |
+| `window-ces-to-ecsv` | `schedule.ecsv`, `fyst_trajectory.ecsv` | `report.json` |
+| `save-trajectory-h5` | One `.h5` per block, `files.json` | `writer_report.json` |
+
+On success each command prints one line. The generators show status, block count,
+total science seconds and output directory. The writer shows file and sample counts
+and the directory. Each distinct FYST warning appears on stderr. With `--debug`,
+the generators print the full JSON report and the writer prints per-file details.
+
+If FYST schedules no science, `patch-to-ecsv` exits with status 1 and writes nothing.
+Add `--debug` to save the timeline and report for that run.
+
+Even a lone diagnostic file blocks a new run. Use a fresh directory or
+`--overwrite` to replace known outputs and remove stale diagnostics. Both generators
+check all four generation filenames, including a previous patch's full timeline.
+The writer checks its expected H5 names, manifest and writer report.
+
+The Python functions `generate_trajectory` and `generate_window_ces` default to
+`debug=False` and always return the full report dictionary. Use `debug=True` to save
+diagnostics and `overwrite=True` to replace an earlier run.
+
 ## Scheduled patches: `patch-to-ecsv`
 
 FYST's scheduler decides when to observe. A patch is a YAML file of `ObservingPatch`
@@ -38,9 +63,9 @@ patch-to-ecsv --patch-file my_patch.yaml --start 2026-03-15T01:00:00
 - Sampling uses `scan_params.timestep` (0.1 s in the templates, FYST's default when unset);
   `--sample-rate HZ` overrides it. The scheduler accepts at most 20 Hz (Go TCS minimum
   interval 0.05 s).
-- FYST warns but does not block a pattern that exceeds the mount's warning limits; a scan
-  beyond the axis limits FYST checks is not booked. Warnings are listed in `report.json`
-  under `fyst_warnings`.
+- FYST warns when a pattern exceeds the mount's warning limits. It does not book a
+  scan beyond the axis limits it checks. The report lists these warnings under
+  `fyst_warnings`, including counts.
 
 The Python API is `fyst_to_toast.generate.generate_trajectory`. It follows FYST:
 `overhead_model=None` means FYST's default calibrations.

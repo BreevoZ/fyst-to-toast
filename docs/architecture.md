@@ -7,7 +7,7 @@ The implementation defines the contract in
 ## Data flow and dependency boundary
 
 ```text
-generate.py -> FYST scheduler -> full_timeline.ecsv + schedule.ecsv
+generate.py -> FYST scheduler or window planner -> schedule.ecsv
             -> FYST trajectory reconstruction -> fyst_trajectory.ecsv
 save-trajectory-h5 -> native TOAST SaveHDF5 -> one H5 per block + files.json
 SimFYST -> loader -> validated arrays -> caller Telescope -> TOAST Observations
@@ -23,11 +23,19 @@ their own environment and IERS.
 
 ## Generation and ECSV
 
+Both `generate_trajectory` and `generate_window_ces` return a full report dictionary.
+With the default `debug=False`, a successful scan produces only `schedule.ecsv` and
+`fyst_trajectory.ecsv`. With `debug=True` (CLI `--debug`), both save `report.json`
+and the patch generator also saves `full_timeline.ecsv`. Both check all four names
+before writing. With `overwrite=True`, they clear only those names after planning,
+so a previous run's diagnostics cannot survive a change of mode.
+
 The generator supports CES, Daisy, and Pong. It calls the native FYST scheduler
 with FYST's default overhead, then reconstructs science trajectories from the
 written schedule. It preserves scan/subscan IDs, samples, and block boundaries.
 `generate_trajectory(patch, output_dir, *, start, duration_s, sample_rate_hz=None,
-overhead_model=None, iers_file=None, overwrite=False)` requires a FYST `ObservingPatch`, an Astropy
+overhead_model=None, detector_label=None, iers_file=None, overwrite=False, debug=False)`
+requires a FYST `ObservingPatch`, an Astropy
 `Time` or UTC ISO start, and a scheduling duration including overhead.
 `patch-to-ecsv` loads `ObservingPatch` arguments with `yaml.safe_load` from
 `examples/patches/{ces,daisy,pong}.yaml` or a caller's `--patch-file PATH`.
@@ -36,8 +44,9 @@ Shortcuts require a source checkout, identified relative to the CLI module by
 and `--start UTC`. The CLI owns the case reference starts and 10800-second window;
 the YAML templates own the scan parameters, including their 0.1-second timestep.
 Invalid YAML or rejected constructor arguments produce a CLI error naming the file.
-The library has no example inputs. A window without science
-produces only the full timeline and a report; the CLI exits unsuccessfully.
+The library has no example inputs. If the scheduler finds no science, the library
+returns a `no_science` report and the CLI exits with code 1. The default run writes
+nothing. Debug mode saves just the full timeline and report.
 The Python API follows FYST: `overhead_model=None` uses FYST's default calibrations.
 Pass `science_only_overhead()` to zero all six calibration durations while retaining
 FYST's default settle time and min/max scan durations; slews and settling still consume time.
@@ -55,6 +64,9 @@ The report records `patch_name`, `scan_type` and `requested_sample_rate_hz`
 including in a `no_science` report. Entries contain `category`, `message` and
 `count`, merging identical category/message pairs in first-seen order; none gives
 `[]`. Warnings still use the caller's display handler, and error filters still raise.
+The default generation CLIs display each distinct FYST warning once on stderr and
+sum the science block durations for the summary. Debug mode keeps the standard
+warning display and prints the JSON report and output directory.
 The `case` label remains `ces`, `daisy` or `pong`, derived from `scan_type`
 (`constant_el` maps to `ces`), preserving downstream H5 names. Other scan types
 raise `ValueError`; non-patch inputs raise `TypeError`.
@@ -73,8 +85,7 @@ timestep via the existing library API; omitting both retains FYST's default.
 Both generation commands default to `output/generated/<case or YAML stem>/` under
 the checkout root or, outside a checkout, the current directory. An explicit
 `--output-dir` overrides this default.
-Outputs are `schedule.ecsv`, `fyst_trajectory.ecsv` and `report.json`, followed by
-the usual H5 writer. The schedule records the scan for `schedule_to_trajectories`
+The schedule records the scan for `schedule_to_trajectories`
 to rebuild sample for sample. The trajectory ECSV holds the exported samples.
 Both generation CLIs disable IERS downloads and set `auto_max_age=None` to allow
 older bundled predictions, recording `iers_auto_max_age: null` in the report.
@@ -120,7 +131,10 @@ from schedule metadata. It does not split blocks, fill gaps, or resample.
 The writer uses native TOAST `SaveHDF5`, with one Observation per file named
 `fyst_<case>_<scan:03d>_<subscan:03d>.h5`. Its five-detector focalplane is illustrative.
 It saves no detector signal or detector flags (`detdata=[]`).
-The CLI writes `files.json` as a list of H5 basenames and a separate writer report.
+The CLI always writes `files.json` as a list of H5 basenames for SimFYST. By default,
+it prints a single summary and keeps TOAST warnings visible. With `--debug` it also
+writes `writer_report.json` and shows detailed progress. The writer checks for
+an existing report in either mode and removes it on `--overwrite`.
 
 Default writer output contains 18 shared arrays:
 

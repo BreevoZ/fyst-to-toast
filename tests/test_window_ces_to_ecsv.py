@@ -69,7 +69,7 @@ def captured(monkeypatch):
         assert solar_system_ephemeris.get() == "builtin"
         calls.append((output_dir, kwargs))
         output_dir.mkdir(parents=True, exist_ok=True)
-        return {"status": "complete"}
+        return {"status": "complete", "science_blocks": [{"start_s": 0, "stop_s": 110}]}
 
     monkeypatch.setattr("fyst_to_toast.generate.generate_window_ces", capture)
     return calls
@@ -93,11 +93,14 @@ def reject(window_cli, required, tmp_path, monkeypatch, capsys):
 
 
 @pytest.mark.parametrize("checkout", [True, False])
+@pytest.mark.parametrize("debug", [True, False])
 def test_cli_defaults(window_cli, required, window_file, captured, tmp_path, monkeypatch, capsys,
-                      checkout):
+                      checkout, debug):
     monkeypatch.setattr(window_cli, "REPO", tmp_path if checkout else None)
     if not checkout:
         monkeypatch.chdir(tmp_path)
+    if debug:
+        required.append("--debug")
     monkeypatch.setattr(sys, "argv", ["window-ces-to-ecsv", *required])
     window_cli.main()
     folder, kwargs = captured[0]
@@ -110,11 +113,16 @@ def test_cli_defaults(window_cli, required, window_file, captured, tmp_path, mon
     for key in ("sample_rate_hz", "detector_offset", "detector_label", "field", "iers_file"):
         assert kwargs[key] is None
     assert kwargs["overwrite"] is False
-    report = json.loads((folder / "report.json").read_text())
-    assert report["iers_auto_max_age"] is None
+    assert kwargs["debug"] is debug
     stdout = capsys.readouterr().out
-    assert '"iers_auto_max_age": null' in stdout
-    assert f"Output: {folder}" in stdout
+    if debug:
+        report = json.loads((folder / "report.json").read_text())
+        assert report["iers_auto_max_age"] is None
+        assert '"iers_auto_max_age": null' in stdout
+        assert f"Output: {folder}" in stdout
+    else:
+        assert not (folder / "report.json").exists()
+        assert stdout == f"complete | 1 science block | 110.000 s | {folder}\n"
 
 
 @pytest.mark.parametrize("rate", [None, 20.0])
@@ -171,7 +179,7 @@ def test_cli_window_midpoint(window_cli, window_file, required, tmp_path, monkey
         stream.write("module: [IM0, IM5]\n")
     folder = tmp_path / "generated"
     monkeypatch.setattr(sys, "argv", [
-        "window-ces-to-ecsv", *required, "--output-dir", str(folder),
+        "window-ces-to-ecsv", *required, "--output-dir", str(folder), "--debug",
     ])
     window_cli.main()
     report = json.loads((folder / "report.json").read_text())
@@ -303,7 +311,7 @@ def test_cli_old_flags_rejected(captured, reject, arguments):
     assert not captured
 
 
-@pytest.mark.parametrize("name", ["schedule.ecsv", "fyst_trajectory.ecsv", "report.json"])
+@pytest.mark.parametrize("name", ["schedule.ecsv", "fyst_trajectory.ecsv", "report.json", "full_timeline.ecsv"])
 def test_cli_existing_output(window_cli, required, captured, tmp_path, monkeypatch, capsys, name):
     path = tmp_path / name
     path.write_text("keep")
@@ -349,7 +357,7 @@ def test_cli_september_offline(window_cli, required, window_file, tmp_path, monk
     folder = tmp_path / "generated"
     monkeypatch.setattr(sys, "argv", [
         "window-ces-to-ecsv", *required, "--start", "2026-09-11T06:32:37.457",
-        "--output-dir", str(folder),
+        "--output-dir", str(folder), "--debug",
     ])
     window_cli.main()
     report = json.loads((folder / "report.json").read_text())

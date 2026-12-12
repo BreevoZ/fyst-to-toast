@@ -48,7 +48,7 @@ def generate(folder, **kwargs):
 @pytest.mark.parametrize("with_offset", [False, True])
 def test_window_geometry_and_contract(tmp_path, with_offset):
     offset = get_primecam_offset("IM1") if with_offset else None
-    report = generate(tmp_path, detector_offset=offset)
+    report = generate(tmp_path, detector_offset=offset, debug=True)
     assert {path.name for path in tmp_path.iterdir()} == OUTPUTS
     samples = QTable.read(tmp_path / "fyst_trajectory.ecsv")
     assert tuple(samples.colnames) == schema.TRAJECTORY_COLUMNS
@@ -96,7 +96,8 @@ def test_window_geometry_and_contract(tmp_path, with_offset):
 
 
 def test_detector_label_metadata(tmp_path):
-    report = generate(tmp_path, detector_offset=get_primecam_offset("IM1"), detector_label="IM1")
+    report = generate(tmp_path, detector_offset=get_primecam_offset("IM1"), detector_label="IM1",
+                      debug=True)
     assert report["detector_label"] == "IM1"
     assert json.loads((tmp_path / "report.json").read_text())["detector_label"] == "IM1"
     assert read_timeline(tmp_path / "schedule.ecsv").metadata["detector_label"] == "IM1"
@@ -197,10 +198,10 @@ def test_split_deep56_window(tmp_path):
 @pytest.mark.parametrize("limit", [110, 120])
 def test_whole_scan_limit_is_byte_identical(tmp_path, limit):
     default = tmp_path / "default"
-    report = generate(default)
+    report = generate(default, debug=True)
     assert report["computed_params"]["duration"] == 110
     limited = tmp_path / "limited"
-    generate(limited, max_block_s=limit)
+    generate(limited, max_block_s=limit, debug=True)
     for name in OUTPUTS:
         assert (limited / name).read_bytes() == (default / name).read_bytes()
 
@@ -267,7 +268,7 @@ def test_planner_inputs_warnings_and_iers(tmp_path, monkeypatch, rate):
     assert {"category": "PointingWarning", "message": "window test advisory", "count": 1} in report["fyst_warnings"]
 
 
-@pytest.mark.parametrize("name", sorted(OUTPUTS))
+@pytest.mark.parametrize("name", sorted(OUTPUTS | {"full_timeline.ecsv"}))
 def test_existing_output_refused(tmp_path, name):
     source = tmp_path / name
     source.write_bytes(b"keep")
@@ -278,15 +279,21 @@ def test_existing_output_refused(tmp_path, name):
 
 
 def test_overwrite_preserves_other_files_and_failed_plan(tmp_path):
-    report = generate(tmp_path)
+    report = generate(tmp_path, debug=True)
     before = {name: (tmp_path / name).read_bytes() for name in OUTPUTS}
     other = tmp_path / "unrelated.h5"
     other.write_bytes(b"keep")
     with pytest.raises(ValueError, match="az_window"):
         generate(tmp_path, az_window=(76, 50), overwrite=True)
     assert before == {name: (tmp_path / name).read_bytes() for name in OUTPUTS}
-    assert generate(tmp_path, overwrite=True) == report
+    assert generate(tmp_path, overwrite=True, debug=True) == report
     assert before == {name: (tmp_path / name).read_bytes() for name in OUTPUTS}
+    assert other.read_bytes() == b"keep"
+    (tmp_path / "full_timeline.ecsv").write_text("stale patch timeline")
+    assert generate(tmp_path, overwrite=True) == report
+    assert {p.name for p in tmp_path.iterdir()} == {
+        "schedule.ecsv", "fyst_trajectory.ecsv", "unrelated.h5",
+    }
     assert other.read_bytes() == b"keep"
 
 
@@ -298,7 +305,7 @@ def test_invalid_rate_creates_no_output(tmp_path, rate):
     assert not folder.exists()
 
 
-@pytest.mark.parametrize("name", sorted(OUTPUTS))
+@pytest.mark.parametrize("name", sorted(OUTPUTS | {"full_timeline.ecsv"}))
 def test_iers_output_collision(tmp_path, name):
     path = tmp_path / name
     path.write_bytes(b"keep")

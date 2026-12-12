@@ -60,7 +60,7 @@ def test_cli_custom_yaml_completes(quickstart, custom_patch_file, tmp_path, monk
     argv = [
         "patch-to-ecsv", "--patch-file", str(custom_patch_file),
         "--start", "2026-03-15T04:00:00", "--duration-s", "1800",
-        "--output-dir", str(folder),
+        "--output-dir", str(folder), "--debug",
     ]
     if rate is not None:
         argv.extend(["--sample-rate", str(rate)])
@@ -78,6 +78,42 @@ def test_cli_custom_yaml_completes(quickstart, custom_patch_file, tmp_path, monk
     expected_step = 0.25 if rate is None else 1.0 / rate
     assert all(block["requested_timestep_s"] == expected_step for block in samples.meta["blocks"])
     assert custom_patch_file.read_bytes() == original
+
+
+@pytest.mark.parametrize("debug", [False, True])
+def test_cli_no_science(quickstart, tmp_path, monkeypatch, debug):
+    folder = tmp_path / "generated"
+    argv = ["patch-to-ecsv", "ces", "--duration-s", "1", "--output-dir", str(folder)]
+    if debug:
+        argv.append("--debug")
+    monkeypatch.setattr(sys, "argv", argv)
+    with pytest.raises(SystemExit) as error:
+        quickstart.main()
+    if debug:
+        assert "saved full_timeline.ecsv" in str(error.value.code)
+        assert {p.name for p in folder.iterdir()} == {"full_timeline.ecsv", "report.json"}
+        assert json.loads((folder / "report.json").read_text())["status"] == "no_science"
+    else:
+        assert "No science was scheduled" in str(error.value.code)
+        assert "--debug" in str(error.value.code)
+        assert not folder.exists()
+
+
+def test_cli_default_summary_and_warnings(quickstart, custom_patch_file, tmp_path, monkeypatch, capsys):
+    folder = tmp_path / "generated"
+    monkeypatch.setattr(sys, "argv", [
+        "patch-to-ecsv", "--patch-file", str(custom_patch_file),
+        "--start", "2026-03-15T04:00:00", "--duration-s", "1800", "--output-dir", str(folder),
+    ])
+    quickstart.main()
+    console = capsys.readouterr()
+    assert {p.name for p in folder.iterdir()} == {"schedule.ecsv", "fyst_trajectory.ecsv"}
+    blocks = QTable.read(folder / "fyst_trajectory.ecsv").meta["blocks"]
+    seconds = sum(b["stop_s"] - b["start_s"] for b in blocks)
+    assert console.out == f"complete | 1 science block | {seconds:.3f} s | {folder}\n"
+    assert "PointingWarning:" in console.err
+    assert "AccelerationLimitWarning:" in console.err
+    assert len(console.err.splitlines()) == len(set(console.err.splitlines()))
 
 
 def test_cli_reports_go_tcs_rate_limit(quickstart, tmp_path, monkeypatch, capsys):
@@ -110,7 +146,7 @@ def test_cli_patch_module(quickstart, tmp_path, monkeypatch, case):
     folder = tmp_path / "generated"
     monkeypatch.setattr(sys, "argv", [
         "patch-to-ecsv", "--patch-file", str(path), "--start", quickstart.DEFAULT_START[case],
-        "--duration-s", "1800", "--output-dir", str(folder),
+        "--duration-s", "1800", "--output-dir", str(folder), "--debug",
     ])
     quickstart.main()
     report = json.loads((folder / "report.json").read_text())
@@ -137,7 +173,7 @@ def test_cli_patch_midpoint(quickstart, tmp_path, monkeypatch):
     folder = tmp_path / "generated"
     monkeypatch.setattr(sys, "argv", [
         "patch-to-ecsv", "--patch-file", str(path), "--start", quickstart.DEFAULT_START["pong"],
-        "--duration-s", "1800", "--output-dir", str(folder),
+        "--duration-s", "1800", "--output-dir", str(folder), "--debug",
     ])
     quickstart.main()
     report = json.loads((folder / "report.json").read_text())
@@ -246,7 +282,7 @@ def test_cli_default_output_directory(
     def capture(patch, output_dir, **kwargs):
         calls.append((patch, output_dir, kwargs))
         output_dir.mkdir(parents=True)
-        return {"status": "complete"}
+        return {"status": "complete", "science_blocks": [{"start_s": 30, "stop_s": 90}]}
 
     monkeypatch.setattr(quickstart, "REPO", tmp_path if checkout else None)
     if not checkout:
@@ -262,6 +298,7 @@ def test_cli_default_output_directory(
     assert isinstance(patch, ObservingPatch)
     assert folder == tmp_path / "output/generated" / (custom_patch_file.stem if custom else "ces")
     assert kwargs["sample_rate_hz"] is None
+    assert kwargs["debug"] is False
     assert kwargs["duration_s"] == 10800
     if with_calibrations:
         assert kwargs["overhead_model"] == OverheadModel()
