@@ -14,8 +14,8 @@ Examples (from the repository root):
   python scripts/patch_to_ecsv.py --patch-file examples/patches/ces_window.yaml \
       --start 2026-08-13T03:20:45.147 --duration-s 16080
 
-YAML accepts ObservingPatch arguments and an optional module: NAME (e.g. IM1)
-to set the PrimeCam detector offset. Templates are in examples/patches/.
+YAML accepts ObservingPatch arguments. Use module: IM1 for one Prime-Cam bay
+or module: [IM5, IM6] for the midpoint of two bays. See examples/patches/.
 Minimal CES (angles in deg, velocity in deg/s, timestep in s):
   name: my CES
   ra_center: 330
@@ -46,7 +46,10 @@ os.environ["OPENBLAS_NUM_THREADS"] = "1"
 
 from fyst_to_toast.generate import (
     OUTPUT_NAMES,
+    default_overhead,
     generate_trajectory,
+    make_observing_patch,
+    resolve_module,
     science_only_overhead,
 )
 
@@ -65,8 +68,6 @@ DEFAULT_START = {
 def _load_patch_with_module(path):
     """Read the patch and its optional PrimeCam module label together."""
     import yaml
-    from fyst_trajectories import get_primecam_offset
-    from fyst_trajectories.overhead import ObservingPatch
 
     path = Path(path).expanduser()
     try:
@@ -75,15 +76,9 @@ def _load_patch_with_module(path):
         if not isinstance(data, Mapping):
             raise ValueError("expected a YAML mapping of ObservingPatch arguments")
         if "module" in data:
-            module = data.pop("module")
-            if not isinstance(module, str):
-                raise ValueError("module must be a string")
-            try:
-                offset = get_primecam_offset(module)
-            except KeyError as error:
-                raise ValueError(f"module: {error.args[0]}") from error
-            return ObservingPatch(**data, detector_offset=offset), module
-        return ObservingPatch(**data), None
+            offset, label = resolve_module(data.pop("module"))
+            return make_observing_patch(data, detector_offset=offset), label
+        return make_observing_patch(data), None
     except (OSError, yaml.YAMLError, TypeError, ValueError, KeyError) as error:
         raise ValueError(f"Cannot load patch {path}: {error}") from error
 
@@ -152,7 +147,7 @@ def main():
         else PATCH_DIR / f"{args.case}.yaml"
     )
     try:
-        patch, module = _load_patch_with_module(patch_path)
+        patch, label = _load_patch_with_module(patch_path)
     except ValueError as error:
         parser.error(str(error))
     folder = (
@@ -193,12 +188,7 @@ def main():
         )
     except ValueError as error:
         parser.error(f"Cannot parse UTC start: {error}")
-    if args.with_calibrations:
-        from fyst_trajectories.overhead import OverheadModel
-
-        overhead_model = OverheadModel()
-    else:
-        overhead_model = science_only_overhead()
+    overhead_model = default_overhead() if args.with_calibrations else science_only_overhead()
     try:
         report = generate_trajectory(
             patch,
@@ -209,7 +199,7 @@ def main():
             iers_file=iers_path,
             overwrite=args.overwrite,
             overhead_model=overhead_model,
-            detector_label=module,
+            detector_label=label,
         )
     except ValueError as error:
         # FYST uses a plain ValueError for the scheduler's sample interval limit.

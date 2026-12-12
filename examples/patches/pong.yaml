@@ -20,4 +20,5 @@ scan_params:
   angle: 0.0              # pattern rotation
   timestep: 0.1           # >= 0.05 for the scheduler
   # n_cycles: 2           # most whole pattern periods per subscan; default: as many as fit
-# module: IM1             # Prime-Cam bay; the module's and the boresight's patterns must both stay above the elevation limit
+# module: IM1             # One Prime-Cam bay or [IM5, IM6] for the midpoint
+# Both the selected centre and the boresight must stay above the elevation limit.

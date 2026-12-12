@@ -129,6 +129,23 @@ def test_cli_patch_module(quickstart, tmp_path, monkeypatch, case):
         assert (samples["el_deg"].value == schedule.science_blocks[0].elevation).all()
 
 
+def test_cli_patch_midpoint(quickstart, tmp_path, monkeypatch):
+    from fyst_trajectories.overhead import read_timeline
+
+    path = tmp_path / "pong.yaml"
+    path.write_text((quickstart.PATCH_DIR / path.name).read_text() + "module: [IM5, IM6]\n")
+    folder = tmp_path / "generated"
+    monkeypatch.setattr(sys, "argv", [
+        "patch_to_ecsv.py", "--patch-file", str(path), "--start", quickstart.DEFAULT_START["pong"],
+        "--duration-s", "1800", "--output-dir", str(folder),
+    ])
+    quickstart.main()
+    report = json.loads((folder / "report.json").read_text())
+    schedule = read_timeline(folder / "schedule.ecsv")
+    assert report["detector_label"] == schedule.metadata["detector_label"] == "IM5+IM6"
+    assert schedule.science_blocks[0].metadata["detector_offset"]["name"] == "PrimeCam-IM5+IM6"
+
+
 @pytest.mark.parametrize("module", ["i6", "unknown-module"])
 def test_cli_rejects_patch_module(quickstart, custom_patch_file, tmp_path, monkeypatch,
                                   capsys, module):

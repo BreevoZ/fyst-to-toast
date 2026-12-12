@@ -22,4 +22,4 @@ scan_params:
   az_accel: 1.0
   # az_padding: 0.0       # widens the window on each side
   # rising: true          # names the window's side; needed only if the window touches the meridian
-module: IM1               # Prime-Cam bay; omit to schedule for the boresight
+module: IM1               # One bay or [IM5, IM6] for the midpoint. Omit for boresight.

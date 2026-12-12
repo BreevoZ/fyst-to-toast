@@ -16,4 +16,5 @@ scan_params:
   # avoidance_radius: 0.1   # keep this far from the exact centre
   # start_acceleration: 0.5 # ramp-up acceleration, deg/s^2
   timestep: 0.1           # >= 0.05 for the scheduler
-# module: IM1             # Prime-Cam bay; the module's and the boresight's patterns must both stay above the elevation limit
+# module: IM1             # One Prime-Cam bay or [IM5, IM6] for the midpoint
+# Both the selected centre and the boresight must stay above the elevation limit.

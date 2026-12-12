@@ -166,6 +166,21 @@ def test_cli_optional_inputs(window_cli, required, window_file, captured, tmp_pa
     assert kwargs["overwrite"] is True
 
 
+def test_cli_window_midpoint(window_cli, window_file, required, tmp_path, monkeypatch):
+    with window_file.open("a") as stream:
+        stream.write("module: [IM0, IM5]\n")
+    folder = tmp_path / "generated"
+    monkeypatch.setattr(sys, "argv", [
+        "window_ces_to_ecsv.py", *required, "--output-dir", str(folder),
+    ])
+    window_cli.main()
+    report = json.loads((folder / "report.json").read_text())
+    assert report["detector_label"] == "IM0+IM5"
+    offset = report["detector_offset"]
+    im5 = get_primecam_offset("IM5")
+    assert (offset["dx"], offset["dy"]) == (im5.dx / 2, im5.dy / 2)
+
+
 def test_cli_bad_module(window_file, captured, reject):
     with window_file.open("a") as stream:
         stream.write("module: invalid-module\n")

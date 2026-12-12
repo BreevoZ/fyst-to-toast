@@ -30,8 +30,69 @@ from fyst_to_toast.generate import (
     build_trajectory_table,
     generate_observing_timeline,
     generate_trajectory,
+    resolve_module,
     science_only_overhead,
 )
+
+
+def test_resolve_module_preserves_single_bay_label():
+    from fyst_trajectories import get_primecam_offset
+
+    assert resolve_module("im5") == (get_primecam_offset("IM5"), "im5")
+
+
+def test_resolve_module_midpoint():
+    from fyst_trajectories import get_primecam_offset
+    from fyst_trajectories.planning import resolve_footprint
+
+    o5, o6 = get_primecam_offset("IM5"), get_primecam_offset("IM6")
+    midpoint, label = resolve_module(["IM5", "IM6"])
+    assert (midpoint.name, label) == ("PrimeCam-IM5+IM6", "IM5+IM6")
+    assert midpoint.instrument_rotation == o5.instrument_rotation == o6.instrument_rotation
+    footprint = resolve_footprint([o5, o6])
+    assert midpoint.dx_deg == pytest.approx(footprint.center_xi_deg, abs=1e-12, rel=0)
+    assert midpoint.dy_deg == pytest.approx(footprint.center_eta_deg, abs=1e-12, rel=0)
+
+    reverse, label = resolve_module(("IM6", "IM5"))
+    assert (reverse.name, label) == ("PrimeCam-IM6+IM5", "IM6+IM5")
+    assert (reverse.dx, reverse.dy) == (midpoint.dx, midpoint.dy)
+
+
+@pytest.mark.parametrize("module", [
+    ["IM5"], ["IM5", "IM5"], ["IM0", "c"], ["c", "center"],
+    ["IM4", "IM5", "IM6"], ["IM5", "IM6", "IM5"],
+])
+def test_resolve_module_requires_two_distinct_bays(module):
+    with pytest.raises(ValueError, match="two distinct"):
+        resolve_module(module)
+
+
+@pytest.mark.parametrize("module", [None, 5, ["IM5", 6]])
+def test_resolve_module_rejects_invalid_types(module):
+    with pytest.raises(ValueError, match="^module must be a string or a list of two strings$"):
+        resolve_module(module)
+
+
+@pytest.mark.parametrize("module", ["i6", ["IM5", "i6"]])
+def test_resolve_module_unknown_bay(module):
+    from fyst_trajectories import get_primecam_offset
+
+    with pytest.raises(KeyError) as native:
+        get_primecam_offset("i6")
+    with pytest.raises(ValueError) as error:
+        resolve_module(module)
+    assert str(error.value) == f"module: {native.value.args[0]}"
+
+
+def test_resolve_module_requires_common_rotation(monkeypatch):
+    import fyst_trajectories as fyst
+
+    offsets = [replace(o, instrument_rotation=15) for o in fyst.resolve_module_tag(["IM5", "IM6"])]
+    monkeypatch.setattr(fyst, "resolve_module_tag", lambda names: offsets)
+    assert resolve_module(["IM5", "IM6"])[0].instrument_rotation == 15
+    offsets[1] = replace(offsets[1], instrument_rotation=16)
+    with pytest.raises(ValueError, match="instrument_rotation"):
+        resolve_module(["IM5", "IM6"])
 
 
 def test_science_only_overhead_preserves_other_fyst_defaults():

@@ -27,9 +27,9 @@ python scripts/patch_to_ecsv.py --patch-file my_patch.yaml --start 2026-03-15T01
   `output/generated/<case or YAML stem>/`.
 - The CLI is science-only by default: calibration durations are 0, but slews and settle
   time remain. `--with-calibrations` uses FYST's default calibrations.
-- `module: IM1` (any Prime-Cam bay `IM0`..`IM6`) schedules the patch for that module:
-  FYST moves the boresight so the module holds the field, and on a CES `elevation` is the
-  module's. The old ring labels `i1`..`i6` are refused.
+- Use `module: IM1` for one Prime-Cam bay (`IM0`..`IM6`) or `module: [IM5, IM6]` for
+  the midpoint of exactly two distinct bays. FYST centres the scan there, and CES
+  `elevation` applies to that point. The old ring labels `i1`..`i6` are refused.
 - Sampling uses `scan_params.timestep` (0.1 s in the templates, FYST's default when unset);
   `--sample-rate HZ` overrides it. The scheduler accepts at most 20 Hz (Go TCS minimum
   interval 0.05 s).
@@ -67,8 +67,9 @@ python scripts/save_trajectory_h5.py "$RUN_DIR/fyst_trajectory.ecsv"
 ```
 
 The [template](../examples/windows/deep56_e50_rising.yaml) has the required `az_window`,
-`elevation`, `velocity` and the optional `az_accel`, `timestep`, `module`, `field`
-(`field` only feeds FYST's drift warnings). `--max-block-s S` splits the scan into equal
+`elevation`, `velocity` and the optional `az_accel`, `timestep`, `module`, `field`.
+Use `module: IM1` for one bay or `module: [IM5, IM6]` for the midpoint of two distinct bays.
+`field` only feeds FYST's drift warnings. `--max-block-s S` splits the scan into equal
 consecutive blocks of at most S seconds, one H5 file and one TOAST Observation each.
 The schedule records the scan, so FYST's `schedule_to_trajectories` rebuilds it sample
 for sample.

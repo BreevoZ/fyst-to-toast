@@ -19,4 +19,4 @@ scan_params:
   # rising: true          # true = rising (east) pass, false = setting (west); omit = whichever opens first
   # lsa_window: [310, 330]  # local sidereal angle window; fixes the timing; not with az_min/az_max
   # az_min / az_max       # fixed azimuth window instead of the crossing range: see ces_window.yaml
-# module: IM1             # Prime-Cam bay; schedules the patch for that module, not the boresight
+# module: IM1             # One Prime-Cam bay or [IM5, IM6] for the midpoint

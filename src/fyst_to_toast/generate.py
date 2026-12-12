@@ -54,12 +54,60 @@ def _capture_fyst_warnings():
         warnings.showwarning = original_showwarning
 
 
-def science_only_overhead():
-    """Disable calibrations while retaining FYST's settling and scan limits."""
+def resolve_module(module):
+    """Return the Prime-Cam offset and label for one bay or a two-bay midpoint."""
+    from fyst_trajectories import InstrumentOffset, get_primecam_offset, resolve_module_tag
+
+    try:
+        if isinstance(module, str):
+            return get_primecam_offset(module), module
+        if not isinstance(module, (list, tuple)) or not all(isinstance(m, str) for m in module):
+            raise ValueError("module must be a string or a list of two strings")
+        offsets = resolve_module_tag(list(module))
+    except KeyError as error:
+        raise ValueError(f"module: {error.args[0]}") from error
+
+    # FYST drops duplicate bays (including aliases) and blank names.
+    if len(module) != 2 or len(offsets) != 2:
+        raise ValueError("module: expected exactly two distinct Prime-Cam bays")
+    first, second = offsets
+    if first.instrument_rotation != second.instrument_rotation:
+        raise ValueError("module: both bays must have the same instrument_rotation")
+    label = "+".join(name.strip() for name in module)
+    midpoint = InstrumentOffset(
+        dx=math.fsum((first.dx, second.dx)) / 2,
+        dy=math.fsum((first.dy, second.dy)) / 2,
+        name=f"PrimeCam-{label}",
+        instrument_rotation=first.instrument_rotation,
+    )
+    return midpoint, label
+
+
+def make_observing_patch(parameters, **kwargs):
+    """Build a FYST patch from YAML arguments and an optional resolved offset."""
+    from fyst_trajectories.overhead import ObservingPatch
+
+    return ObservingPatch(**parameters, **kwargs)
+
+
+def make_field_region(parameters):
+    """Build the optional field for FYST's window drift warnings."""
+    from fyst_trajectories.planning import FieldRegion
+
+    return FieldRegion(**parameters)
+
+
+def default_overhead():
+    """Return FYST's default overhead model with calibrations."""
     from fyst_trajectories.overhead import OverheadModel
 
+    return OverheadModel()
+
+
+def science_only_overhead():
+    """Disable calibrations while retaining FYST's settling and scan limits."""
     return replace(
-        OverheadModel(),
+        default_overhead(),
         retune_duration=0.0,
         pointing_cal_duration=0.0,
         focus_duration=0.0,

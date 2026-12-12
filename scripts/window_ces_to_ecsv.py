@@ -16,7 +16,7 @@ YAML keys (see examples/windows/):
   velocity: DEG/S     required, azimuth coordinate rate; sky speed = v*cos(El)
   az_accel: DEG/S^2   optional, default 1.0
   timestep: S         optional, FYST default; --sample-rate HZ overrides it
-  module: NAME        optional, FYST PrimeCam module (e.g. IM1)
+  module: IM1         optional, one Prime-Cam bay or [IM5, IM6] for their midpoint
   field:              optional, used only for FYST drift warnings; all in deg
     ra_center: RA
     dec_center: DEC
@@ -37,7 +37,7 @@ os.environ["MPI_DISABLE"] = "1"
 os.environ["OMP_NUM_THREADS"] = "1"
 os.environ["OPENBLAS_NUM_THREADS"] = "1"
 
-from fyst_to_toast.generate import generate_window_ces
+from fyst_to_toast.generate import generate_window_ces, make_field_region, resolve_module
 
 
 REPO = Path(__file__).resolve().parents[1]
@@ -46,8 +46,6 @@ REPO = Path(__file__).resolve().parents[1]
 def load_window(path):
     """Validate a YAML scan definition and resolve its FYST planner arguments."""
     import yaml
-    from fyst_trajectories import get_primecam_offset
-    from fyst_trajectories.planning import FieldRegion
 
     def check_keys(data, required, optional=(), prefix=""):
         if not isinstance(data, Mapping):
@@ -87,15 +85,9 @@ def load_window(path):
         number(data.get("az_accel", 1.0), "az_accel", positive=True)
         if "timestep" in data:
             number(data["timestep"], "timestep", positive=True)
-        offset = None
+        offset = label = None
         if "module" in data:
-            if not isinstance(data["module"], str):
-                raise ValueError("module must be a string")
-            try:
-                offset = get_primecam_offset(data["module"])
-            except KeyError as error:
-                # FYST supplies the valid names, including any upstream aliases.
-                raise ValueError(f"module: {error.args[0]}") from error
+            offset, label = resolve_module(data["module"])
         field = None
         if "field" in data:
             check_keys(data["field"], ("ra_center", "dec_center", "width", "height"),
@@ -103,14 +95,14 @@ def load_window(path):
             for key, value in data["field"].items():
                 number(value, f"field.{key}")
             try:
-                field = FieldRegion(**data["field"])
+                field = make_field_region(data["field"])
             except (TypeError, ValueError) as error:
                 raise ValueError(f"field: {error}") from error
         return {
             "az_window": window, "elevation": data["elevation"],
             "velocity": data["velocity"], "az_accel": data.get("az_accel", 1.0),
             "sample_rate_hz": 1.0 / data["timestep"] if "timestep" in data else None,
-            "detector_offset": offset, "detector_label": data.get("module"), "field": field,
+            "detector_offset": offset, "detector_label": label, "field": field,
         }
     except (OSError, UnicodeError, yaml.YAMLError, TypeError, ValueError) as error:
         raise ValueError(f"Cannot load window {path}: {error}") from error
