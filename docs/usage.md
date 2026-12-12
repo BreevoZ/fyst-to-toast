@@ -177,7 +177,7 @@ attaches a TOAST `SimWeather` to each block, as SimGround does.
 |---|---|
 | Shared | `times`, `azimuth`, `elevation`, `boresight_azel`, `boresight_radec`, `position`, `velocity`, `flags`; original FYST arrays (`fyst_*`, scan/subscan indices) and `boresight_roll` |
 | Flags | science 0, turnaround 4, unclassified/retune 1; the FYST enum stays in `fyst_scan_flag` |
-| Intervals | `scanning`, `turnaround`, `fyst_invalid`; `throw` (half turn + scan + half turn, as in SimGround); SimGround's other interval names, empty |
+| Intervals | `scanning`, `turnaround`, `fyst_invalid` and `throw` (half turn + scan + half turn). For left/right scans, see [AzimuthIntervals](architecture.md#flags-intervals-and-limitations). |
 | Metadata | `scan_el`, `scan_min_el`, `scan_max_el`, `scan_min_az`, `scan_max_az` in SimGround's units; provenance |
 
 ## Conventions

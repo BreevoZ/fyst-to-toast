@@ -46,6 +46,9 @@ def test_exact_standalone_traits():
     assert len(OWN_TRAITS) == 28
     assert len(REMOVED_TRAITS) == 43
     assert set(SimFYST.class_trait_names()) == OWN_TRAITS | INHERITED_TRAITS
+    assert SimFYST().provides()["intervals"] == [
+        "scanning", "turnaround", "fyst_invalid", "throw",
+    ]
 
 
 @pytest.mark.parametrize("options", [

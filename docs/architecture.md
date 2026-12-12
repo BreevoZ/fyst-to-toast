@@ -264,9 +264,21 @@ overlap, including the final sample. The same rule applies to Daisy/Pong:
 few or no flagged turns produce long throws, while frequent turns split them.
 Midpoints follow flagged time spans and are not adjusted to sampled azimuth extrema.
 
-The nine direction-throw, scan/turn direction, elnod and Sun names remain empty;
-`throw` is not their union, and direction/Sun classifications remain unavailable.
-All ten names use fixed TOAST defaults, with no new traits or alias collisions.
+SimFYST omits direction, elevation-nod and Sun intervals. Empty direction lists
+can silently select no samples for the left/right split in TOAST's `GroundFilter`
+or `FilterBin`. Missing names raise an error when the operator requests them.
+
+For CES and other azimuth-dominated scans, run TOAST 3.0.5's `AzimuthIntervals`
+after SimFYST to add `scan_leftright`, `scan_rightleft` and the corresponding
+directional throws. Separate names and a flag copy preserve the original intervals
+and flags. TOAST also recomputes `scan_min_az` and `scan_max_az`.
+
+```python
+from toast.ops import AzimuthIntervals, Copy
+Copy(shared=[("flags", "az_flags")]).apply(data)
+AzimuthIntervals(scanning_interval="az_scanning", turnaround_interval="az_turnaround",
+                 throw_interval="az_throw", shared_flags="az_flags").apply(data)
+```
 
 Metadata uses science + turnaround samples (all samples if none are valid):
 `scan_el` is mean elevation in deg for CES/Daisy/Pong; `scan_min_el`, `scan_max_el`,

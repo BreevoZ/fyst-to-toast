@@ -233,7 +233,6 @@ def test_geometry_and_caller_instrument(source, data, monkeypatch, n_pix, roll):
         op.turnaround_interval,
         op.fyst_invalid_interval,
         defaults.throw_interval,
-        *sim_fyst._EMPTY_INTERVAL_NAMES,
     }
 
 
@@ -598,14 +597,12 @@ def assert_motion_classification(obs, op, raw):
         "ALL_OBSERVATION_SAMPLES",
         *(key for key, _ in masks.values()),
         defaults.throw_interval,
-        *sim_fyst._EMPTY_INTERVAL_NAMES,
     }
     info = json.loads(obs["simfyst_info"])
     assert (
         info["flags/intervals"]
-        == "motion derived (B2.3); throw splits turnarounds at time midpoints, "
-        "with block/invalid cuts and partial edge pieces retained; nine "
-        "fixed TOAST direction, elnod and Sun intervals remain empty (IV1)"
+        == "Motion intervals follow FYST flags. Throws split at turnaround time "
+        "midpoints, block edges and invalid samples, retaining partial edge spans."
     )
     assert info["flag_mapping"] == {
         str(SCAN_FLAG_SCIENCE): 0,

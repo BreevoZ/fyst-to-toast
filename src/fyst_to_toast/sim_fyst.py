@@ -60,8 +60,10 @@ def _mask_to_sample_spans(mask):
     )
 
 
-# Fixed compatibility names, not configurable motion classifications.
-_EMPTY_INTERVAL_NAMES = (
+# Keep custom motion names distinct from TOAST's built-in and optional intervals.
+_RESERVED_INTERVAL_NAMES = {
+    "ALL_OBSERVATION_SAMPLES",
+    defaults.throw_interval,
     defaults.throw_leftright_interval,
     defaults.throw_rightleft_interval,
     defaults.scan_leftright_interval,
@@ -71,7 +73,7 @@ _EMPTY_INTERVAL_NAMES = (
     defaults.elnod_interval,
     defaults.sun_up_interval,
     defaults.sun_close_interval,
-)
+}
 
 
 def _throw_sample_spans(times, raw):
@@ -136,10 +138,9 @@ class SimFYST(Operator):
     Preserve native samples and block boundaries, recompute geometry, and derive
     motion flags and intervals. Only serial execution is supported.
     Schedule-driven CES simulation belongs to TOAST's native SimGround.
-    Throws run between turnaround time midpoints, cut by block edges and invalids.
-    The nine direction, elnod and Sun intervals remain empty v1 placeholders, so
-    throw is not their union. All ten names use fixed TOAST defaults, with no new
-    traits or direction/Sun classifications.
+    FYST flags define scanning, turnaround and fyst_invalid intervals. Throws run
+    between turnaround time midpoints, cut by block edges and invalid samples.
+    For azimuth scan directions, apply TOAST's AzimuthIntervals separately.
     """
 
     # Class traits
@@ -410,8 +411,7 @@ class SimFYST(Operator):
             self.fyst_invalid_interval,
         )
         if len(set(intervals)) != 3 or any(
-            not key or key in ("ALL_OBSERVATION_SAMPLES", defaults.throw_interval)
-            or key in _EMPTY_INTERVAL_NAMES for key in intervals
+            not key or key in _RESERVED_INTERVAL_NAMES for key in intervals
         ):
             raise ValueError(
                 "trajectory interval names must be non-empty, distinct and not reserved"
@@ -626,9 +626,8 @@ class SimFYST(Operator):
             "caller_site": site.name,
             "coordinate_backend": backend,
             "flags/intervals": (
-                "motion derived (B2.3); throw splits turnarounds at time midpoints, "
-                "with block/invalid cuts and partial edge pieces retained; nine "
-                "fixed TOAST direction, elnod and Sun intervals remain empty (IV1)"
+                "Motion intervals follow FYST flags. Throws split at turnaround time "
+                "midpoints, block edges and invalid samples, retaining partial edge spans."
             ),
             "flag_mapping": {
                 SCAN_FLAG_SCIENCE: 0,
@@ -694,8 +693,6 @@ class SimFYST(Operator):
                 ob.intervals[key] = IntervalList(
                     times, samplespans=_mask_to_sample_spans(mask)
                 )
-            for key in _EMPTY_INTERVAL_NAMES:
-                ob.intervals[key] = IntervalList(times, samplespans=[])
             ob.intervals[defaults.throw_interval] = IntervalList(
                 times, samplespans=_throw_sample_spans(times, raw)
             )
@@ -747,6 +744,5 @@ class SimFYST(Operator):
                 self.turnaround_interval,
                 self.fyst_invalid_interval,
                 defaults.throw_interval,
-                *_EMPTY_INTERVAL_NAMES,
             ],
         }

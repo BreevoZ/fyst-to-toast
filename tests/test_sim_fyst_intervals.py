@@ -1,4 +1,4 @@
-"""IV1 compatibility names, angular metadata, and preserved motion intervals."""
+"""SimFYST motion intervals, angular metadata and optional TOAST directions."""
 
 import os
 
@@ -18,13 +18,14 @@ from astropy.table import QTable
 from astropy.utils import iers
 from toast.intervals import IntervalList
 from toast.observation import default_values as defaults
+from toast.ops import AzimuthIntervals, Copy
 
 from fyst_to_toast.sim_fyst import SimFYST, _scan_metadata, _throw_sample_spans
 from fyst_to_toast import trajectory_h5 as schema
 from test_sim_fyst_trajectory import SAMPLES, caller, data
 
 iers.conf.auto_download = False
-EMPTY_NAMES = {
+OMITTED_INTERVALS = {
     defaults.throw_leftright_interval, defaults.throw_rightleft_interval,
     defaults.scan_leftright_interval,
     defaults.scan_rightleft_interval, defaults.turn_leftright_interval,
@@ -76,14 +77,11 @@ def test_every_observation_intervals_and_metadata(case, data, tmp_path, quicksta
         with h5py.File(by_name[obs.name], "r") as saved:
             t, az, el, raw = [saved[f"shared/{key}"][()] for key in
                               ("times", "azimuth", "elevation", "fyst_scan_flag")]
-        assert len(EMPTY_NAMES) == 9
-        assert set(obs.intervals) == EMPTY_NAMES | {
+        assert len(OMITTED_INTERVALS) == 9
+        assert OMITTED_INTERVALS.isdisjoint(obs.intervals)
+        assert set(obs.intervals) == {
             "ALL_OBSERVATION_SAMPLES", "scanning", "turnaround", "fyst_invalid", "throw",
         }
-        for name in EMPTY_NAMES:
-            assert isinstance(obs.intervals[name], IntervalList)
-            assert len(obs.intervals[name]) == 0
-            assert obs.intervals[name].data.size == 0
         assert set(op.provides()["intervals"]) == set(obs.intervals) - {"ALL_OBSERVATION_SAMPLES"}
         # Independent span oracle, including timestamps, exclusive ends and bytes.
         for name, states in (("scanning", {1}), ("turnaround", {2}), ("fyst_invalid", {0, 3})):
@@ -141,6 +139,31 @@ def test_every_observation_intervals_and_metadata(case, data, tmp_path, quicksta
             assert obs[key].isscalar and obs[key].unit == unit
             assert obs[key].dtype == np.dtype(np.float64)
             assert obs[key].value == value
+
+
+def test_azimuth_intervals_preserve_simfyst_motion(data):
+    path = SAMPLES / "fyst_ces_000_001.h5"
+    with h5py.File(path, "r") as saved:
+        telescope = caller(SimpleNamespace(site=dict(saved["instrument"].attrs)))
+    with solar_system_ephemeris.set("builtin"):
+        SimFYST(telescope=telescope, trajectory_file=str(path)).apply(data)
+    obs, = data.obs
+    motion = ("scanning", "turnaround", "fyst_invalid", "throw")
+    before = {key: obs.intervals[key].data.copy() for key in motion}
+    flags = obs.shared["flags"].data.copy()
+    assert OMITTED_INTERVALS.isdisjoint(obs.intervals)
+
+    Copy(shared=[("flags", "az_flags")]).apply(data)
+    AzimuthIntervals(scanning_interval="az_scanning", turnaround_interval="az_turnaround",
+                     throw_interval="az_throw", shared_flags="az_flags").apply(data)
+
+    for key in ("scan_leftright", "scan_rightleft", "throw_leftright", "throw_rightleft"):
+        assert len(obs.intervals[key]) > 0
+    for key, expected in before.items():
+        actual = obs.intervals[key].data
+        assert actual.dtype == expected.dtype and actual.shape == expected.shape
+        assert actual.tobytes() == expected.tobytes()
+    np.testing.assert_array_equal(obs.shared["flags"].data, flags)
 
 
 def assert_throw_partition(raw, spans):
