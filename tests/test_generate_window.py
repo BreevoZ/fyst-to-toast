@@ -53,6 +53,18 @@ def test_window_geometry_and_contract(tmp_path, with_offset):
     samples = QTable.read(tmp_path / "fyst_trajectory.ecsv")
     assert tuple(samples.colnames) == schema.TRAJECTORY_COLUMNS
     assert set(samples.meta) == set(schema.TRAJECTORY_META_KEYS)
+    schedule = QTable.read(tmp_path / "schedule.ecsv")
+    for key in schema.ECSV_SITE_KEYS:
+        assert samples.meta[key] == schedule.meta[key]
+    for key in ("site_lat", "site_lon", "site_alt"):
+        assert samples.meta[key].unit == schedule.meta[key].unit
+    assert samples.meta["generation"] == {
+        **report["planner_inputs"],
+        "module": None if offset is None else {
+            "label": "IM1", "name": offset.name, "dx_arcmin": offset.dx,
+            "dy_arcmin": offset.dy, "instrument_rotation_deg": offset.instrument_rotation,
+        },
+    }
     assert samples.meta[schema.ECSV_GENERATOR] == PLANNER
     assert samples.meta[schema.ECSV_CASE] == "ces_window"
     assert len(samples.meta[schema.ECSV_BLOCKS]) == 1
@@ -145,6 +157,7 @@ def check_h5_to_simfyst(tmp_path, report, block_count):
         assert len(data.obs) == block_count
         assert sum(obs.n_all_samples for obs in data.obs) == report["total_science_samples"]
         for obs, block in zip(data.obs, report["science_blocks"], strict=True):
+            assert json.loads(obs["trajectory_info"])["generation"] == samples.meta["generation"]
             sl = slice(block["first"], block["last"])
             np.testing.assert_array_equal(obs.shared["times"].data, samples["timestamp_unix_s"][sl].value)
             info = json.loads(obs["simfyst_info"])
@@ -169,6 +182,8 @@ def test_split_deep56_window(tmp_path):
     samples = QTable.read(folder / "fyst_trajectory.ecsv")
     assert report["computed_params"]["duration"] == 14390
     assert len(timeline.blocks) == 4
+    assert samples.meta["generation"] == {**reference.meta["generation"], "max_block_s": 3600}
+    assert samples.meta["generation"]["field"] == asdict(inputs["field"])
     assert len(samples) == len(reference) == report["total_science_samples"] == 143901
     # Only the subscan ID and the block-local clock change on splitting.
     for name in set(reference.colnames) - {"subscan_index", "block_time_s"}:

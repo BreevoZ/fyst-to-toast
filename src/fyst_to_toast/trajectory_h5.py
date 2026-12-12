@@ -48,6 +48,7 @@ ECSV_COORDINATE_FRAME = "coordinate_frame"
 ECSV_START_UTC = "start_utc"
 ECSV_GENERATOR = "generator"
 ECSV_SOURCE_SCHEDULE_SHA256 = "source_schedule_sha256"
+ECSV_GENERATION = "generation"
 ECSV_BLOCKS = "blocks"
 ECSV_TIME_NOTE = "time_note"
 ECSV_FIRST = "first"
@@ -74,6 +75,15 @@ TRAJECTORY_COLUMNS = (
     ECSV_BORESIGHT_ROLL_DEG,
 )
 
+# FYST schedule site metadata. Older trajectory files omit these keys and generation.
+ECSV_SITE_KEYS = (
+    "site_name", "site_description", "telescope_name",
+    "site_lat", "site_lon", "site_alt", "site_nasmyth_port", "site_plate_scale",
+    "site_sun_enabled", "site_sun_exclusion_radius", "site_sun_warning_radius",
+    "site_az_min", "site_az_max", "site_az_max_velocity", "site_az_max_acceleration",
+    "site_el_min", "site_el_max", "site_el_max_velocity", "site_el_max_acceleration",
+)
+
 TRAJECTORY_META_KEYS = (
     ECSV_CASE,
     ECSV_COORDINATE_FRAME,
@@ -85,6 +95,8 @@ TRAJECTORY_META_KEYS = (
     ROLL_SOURCE_KEY,
     ROLL_CONVENTION_KEY,
     ROLL_NASMYTH_PORT_KEY,
+    *ECSV_SITE_KEYS,
+    ECSV_GENERATION,
 )
 
 TRAJECTORY_BLOCK_KEYS = (
@@ -453,6 +465,9 @@ def write_trajectory_blocks(
     roll_values, roll_source = _roll_from_ecsv(samples, roll_deg)
     folder = Path(output_dir)
     case = samples.meta[ECSV_CASE]
+    provenance = {}
+    if ECSV_GENERATION in samples.meta:
+        provenance[ECSV_GENERATION] = samples.meta[ECSV_GENERATION]
     # 1. Use TOAST's illustrative five-detector focalplane.
     site = GroundSite(
         site_name,
@@ -530,6 +545,7 @@ def write_trajectory_blocks(
                     "case": case,
                     "source_sha256": source_sha256,
                     "start_utc": samples.meta[ECSV_START_UTC],
+                    **provenance,
                     "block": block,
                     **(
                         {"roll_deg": roll_deg}

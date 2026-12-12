@@ -43,12 +43,30 @@ def _writer_logging(debug):
         env.set_log_level(level)
 
 
-def read_site_metadata(schedule):
-    """Read name, latitude (deg), longitude (deg), height (m) without snapping."""
+def read_site_metadata(schedule, trajectory_meta=None):
+    """Check any trajectory site keys and take the writer's site from the schedule."""
     from astropy import units as u
     from astropy.table import Table
 
+    from fyst_to_toast.trajectory_h5 import ECSV_SITE_KEYS
+
     meta = Table.read(schedule, format="ascii.ecsv").meta
+    if trajectory_meta is not None:
+        for key in ECSV_SITE_KEYS:
+            if key not in trajectory_meta:
+                continue
+            actual = trajectory_meta[key]
+            expected = meta.get(key)
+            if (
+                key not in meta
+                or getattr(actual, "shape", ()) != ()
+                or getattr(actual, "unit", None) != getattr(expected, "unit", None)
+                or actual != expected
+            ):
+                raise ValueError(
+                    f"Trajectory and schedule site mismatch for {key}: "
+                    f"trajectory={actual!r}, schedule={expected!r}"
+                )
     return (
         str(meta["site_name"]),
         float(meta["site_lat"].to_value(u.deg)),
@@ -154,6 +172,10 @@ def main():
         parser.error(
             "Trajectory and schedule SHA-256 mismatch; use inputs from the same generation run."
         )
+    try:
+        site_name, latitude, longitude, height = read_site_metadata(schedule, samples.meta)
+    except ValueError as error:
+        parser.error(str(error))
     case = samples.meta.get("case", "")
     if not isinstance(case, str) or re.fullmatch(r"[A-Za-z0-9_]+", case) is None:
         parser.error(
@@ -200,7 +222,6 @@ def main():
         parser.error("Outputs must not overwrite input files")
     folder.mkdir(parents=True, exist_ok=True)
 
-    site_name, latitude, longitude, height = read_site_metadata(schedule)
     report_path = folder / "writer_report.json"
     if args.overwrite:
         report_path.unlink(missing_ok=True)

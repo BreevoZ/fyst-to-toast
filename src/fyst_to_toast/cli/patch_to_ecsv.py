@@ -41,7 +41,9 @@ import os
 from pathlib import Path
 from tempfile import gettempdir
 
-from ._common import checkout_root, configure_serial, finish_generation, generation_warnings
+from ._common import (
+    checkout_root, configure_serial, finish_generation, generation_warnings, read_yaml_input,
+)
 
 
 REPO = checkout_root()
@@ -56,27 +58,26 @@ DEFAULT_START = {
 
 
 def _load_patch_with_module(path):
-    """Read the patch and its optional PrimeCam module label together."""
+    """Read the patch, optional PrimeCam module label and YAML provenance."""
     import yaml
     from fyst_to_toast.generate import make_observing_patch, resolve_module
 
     path = Path(path).expanduser()
     try:
-        with path.open() as stream:
-            data = yaml.safe_load(stream)
+        data, yaml_source = read_yaml_input(path)
         if not isinstance(data, Mapping):
             raise ValueError("expected a YAML mapping of ObservingPatch arguments")
         if "module" in data:
             offset, label = resolve_module(data.pop("module"))
-            return make_observing_patch(data, detector_offset=offset), label
-        return make_observing_patch(data), None
+            return make_observing_patch(data, detector_offset=offset), label, yaml_source
+        return make_observing_patch(data), None, yaml_source
     except (OSError, yaml.YAMLError, TypeError, ValueError, KeyError) as error:
         raise ValueError(f"Cannot load patch {path}: {error}") from error
 
 
 def load_patch(path):
     """Load an ObservingPatch from YAML, resolving its optional module."""
-    patch, _ = _load_patch_with_module(path)
+    patch, _, _ = _load_patch_with_module(path)
     return patch
 
 
@@ -148,7 +149,7 @@ def main():
             if args.patch_file is not None
             else _example_path(args.case)
         )
-        patch, label = _load_patch_with_module(patch_path)
+        patch, label, yaml_source = _load_patch_with_module(patch_path)
     except ValueError as error:
         parser.error(str(error))
 
@@ -207,6 +208,7 @@ def main():
                 overwrite=args.overwrite, debug=args.debug,
                 overhead_model=overhead_model,
                 detector_label=label,
+                yaml_source=yaml_source,
             )
     except ValueError as error:
         # FYST uses a plain ValueError for the scheduler's sample interval limit.

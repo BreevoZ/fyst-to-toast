@@ -1,6 +1,7 @@
 """Shared CLI setup and output. Keep module-level imports in the standard library."""
 
 from contextlib import contextmanager
+import hashlib
 import json
 import math
 import os
@@ -23,6 +24,14 @@ def checkout_root():
             and (root / "examples/patches").is_dir()):
         return root
     return None
+
+
+def read_yaml_input(path):
+    """Parse and hash the same bytes, retaining only the input basename."""
+    import yaml
+
+    raw = path.read_bytes()
+    return yaml.safe_load(raw), (path.name, hashlib.sha256(raw).hexdigest())
 
 
 @contextmanager

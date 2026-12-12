@@ -104,6 +104,43 @@ def run_checker(monkeypatch, *args):
     runpy.run_path(str(ROOT / path), run_name="__main__")
 
 
+@pytest.mark.parametrize("key,value", [
+    ("site_name", "another-site"),
+    ("site_lat", -22.999999999999996 * u.deg),
+    ("site_lon", -68 * u.rad),
+    ("site_lon", [-68, -68] * u.deg),
+    ("site_alt", 5600.0),
+    ("site_nasmyth_port", "left"),  # absent from this schedule
+    ("telescope_name", "another-telescope"),
+])
+def test_writer_rejects_site_mismatch_before_output(tmp_path, monkeypatch, capsys, key, value):
+    samples, source = input_table(tmp_path)
+    samples.meta[key] = value
+    samples.write(source, format="ascii.ecsv", overwrite=True)
+    with pytest.raises(SystemExit) as error:
+        run_writer(monkeypatch, source, "--overwrite")
+    assert error.value.code == 2
+    assert f"site mismatch for {key}" in capsys.readouterr().err
+    assert not (tmp_path / "hdf5").exists()
+
+
+@pytest.mark.parametrize("with_provenance", [False, True])
+def test_writer_generation_is_optional(tmp_path, monkeypatch, with_provenance):
+    samples, source = input_table(tmp_path)
+    if with_provenance:
+        samples.meta.update(QTable.read(tmp_path / "schedule.ecsv").meta)
+        samples.meta["generation"] = {"module": None, "patch": {"name": "test"}}
+        samples.write(source, format="ascii.ecsv", overwrite=True)
+    run_writer(monkeypatch, source)
+    folder = tmp_path / "hdf5"
+    name, = json.loads((folder / "files.json").read_text())
+    info = schema._load_trajectory_block(folder / name).trajectory_info
+    if with_provenance:
+        assert info["generation"] == samples.meta["generation"]
+    else:
+        assert "generation" not in info
+
+
 def test_writer_debug_then_default_overwrite(tmp_path, monkeypatch, capfd):
     from toast.utils import Environment
 

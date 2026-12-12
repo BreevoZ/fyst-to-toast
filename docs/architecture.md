@@ -34,7 +34,8 @@ The generator supports CES, Daisy, and Pong. It calls the native FYST scheduler
 with FYST's default overhead, then reconstructs science trajectories from the
 written schedule. It preserves scan/subscan IDs, samples, and block boundaries.
 `generate_trajectory(patch, output_dir, *, start, duration_s, sample_rate_hz=None,
-overhead_model=None, detector_label=None, iers_file=None, overwrite=False, debug=False)`
+overhead_model=None, detector_label=None, iers_file=None, overwrite=False, debug=False,
+yaml_source=None)`
 requires a FYST `ObservingPatch`, an Astropy
 `Time` or UTC ISO start, and a scheduling duration including overhead.
 `patch-to-ecsv` loads `ObservingPatch` arguments with `yaml.safe_load` from
@@ -110,6 +111,23 @@ Each block records IDs, half-open `first/last` array slices, sample count,
 nominal start/stop, actual first/last sample times, and native/requested timesteps.
 Absolute sample times retain their precision; generated UTC text uses milliseconds.
 
+Both generators copy the schedule's `site_*` fields and `telescope_name` into the
+trajectory header. `site_lat`, `site_lon` and `site_alt` retain their Astropy Quantities.
+The site keys in `trajectory_h5.ECSV_SITE_KEYS` also cover the Nasmyth port, plate
+scale, Sun settings and axis limits.
+
+The `generation` mapping contains plain YAML values for the requested scan.
+
+- Both paths record `start_utc`, `duration_s` and `module`. A module is null or
+  contains `label`, `name`, `dx_arcmin`, `dy_arcmin` and `instrument_rotation_deg`.
+- A patch stores all `ObservingPatch` fields under `patch` after the timestep override,
+  plus `overhead_preset` and `requested_sample_rate_hz`.
+- A window stores the report's planner inputs, including `az_window`, `elevation`,
+  `velocity`, `az_accel`, `timestep`, `sample_rate_hz` and optional field geometry
+  (`field` is null when omitted). Only a split scan records `max_block_s`.
+- The CLIs pass `yaml_source=(filename, sha256)`. The header stores only the basename
+  in `input_file` and the digest of the exact YAML bytes parsed in `input_sha256`.
+
 Roll is `-nasmyth_sign * El`, excluding module clocking and parallactic rotation.
 FYST 0.12.0 writes this TOAST roll per schedule row into `boresight_angle`, marked
 by `boresight_angle_convention: toast_roll`. The example `downstream_maps.py`
@@ -123,8 +141,10 @@ An all-zero roll skips quaternion multiplication to preserve unrotated bytes.
 The writer CLI checks the schedule hash, nonempty contiguous block coverage,
 unique output names, and strictly increasing timestamps. Before writing anything,
 it applies the loader's checks below to every block, so it never writes an H5 that
-SimFYST would reject. It reads site coordinates
-from schedule metadata. It does not split blocks, fill gaps, or resample.
+SimFYST would reject. It reads the site from the schedule and checks every site
+key present in the trajectory for matching values and units before creating output.
+Older trajectories can omit the site keys and `generation`. The writer does not
+split blocks, fill gaps, or resample.
 
 ## H5 arrays and metadata
 
@@ -153,6 +173,7 @@ Default writer output contains 18 shared arrays:
 Shared datasets do not carry unit attributes; units are part of this contract.
 JSON `trajectory_info` records the input hash, case, start time, block, roll
 source/convention, sample rate, and adapter policies.
+Each block also carries `trajectory_info.generation` if the input ECSV has it.
 `trajectory_info.sample_rate_hz` is `1 / block.native_timestep_s`, which may
 differ slightly from the requested rate because FYST supplies the native grid.
 JSON `shared_array_sha256` hashes each shared array's contiguous bytes.

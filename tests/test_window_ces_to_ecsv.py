@@ -5,12 +5,14 @@ import os
 for key in ("MPI_DISABLE", "OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS"):
     os.environ[key] = "1"
 
+import hashlib
 import json
 from pathlib import Path
 import sys
 
 import pytest
 from astropy.coordinates import solar_system_ephemeris
+from astropy.table import QTable
 from astropy.utils import iers
 
 pytest.importorskip("fyst_trajectories", exc_type=ImportError)
@@ -187,6 +189,31 @@ def test_cli_window_midpoint(window_cli, window_file, required, tmp_path, monkey
     offset = report["detector_offset"]
     im5 = get_primecam_offset("IM5")
     assert (offset["dx"], offset["dy"]) == (im5.dx / 2, im5.dy / 2)
+    generation = QTable.read(folder / "fyst_trajectory.ecsv").meta["generation"]
+    assert generation["module"] == {
+        "label": "IM0+IM5", "name": "PrimeCam-IM0+IM5",
+        "dx_arcmin": offset["dx"], "dy_arcmin": offset["dy"],
+        "instrument_rotation_deg": offset["instrument_rotation"],
+    }
+
+
+def test_window_provenance_without_debug(window_cli, window_file, required, tmp_path, monkeypatch):
+    folder = tmp_path / "generated"
+    with window_file.open("ab") as stream:
+        stream.write(b"timestep: 0.1\r\n# hash includes comments and line endings\r\n")
+    monkeypatch.setattr(sys, "argv", [
+        "window-ces-to-ecsv", *required, "--sample-rate", "5", "--output-dir", str(folder),
+    ])
+    window_cli.main()
+    assert not (folder / "report.json").exists()
+    generation = QTable.read(folder / "fyst_trajectory.ecsv").meta["generation"]
+    assert generation == {
+        "az_window": [50, 76], "elevation": 50, "velocity": 1, "az_accel": 1,
+        "start_utc": "2026-08-13T03:48:45.147", "duration_s": 120,
+        "timestep": 0.2, "sample_rate_hz": 5, "field": None, "module": None,
+        "input_file": window_file.name,
+        "input_sha256": hashlib.sha256(window_file.read_bytes()).hexdigest(),
+    }
 
 
 def test_cli_bad_module(window_file, captured, reject):

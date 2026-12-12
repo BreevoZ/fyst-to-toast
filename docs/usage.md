@@ -35,6 +35,28 @@ The Python functions `generate_trajectory` and `generate_window_ces` default to
 `debug=False` and always return the full report dictionary. Use `debug=True` to save
 diagnostics and `overwrite=True` to replace an earlier run.
 
+## Inspecting a trajectory
+
+You can read the site and scan settings from `fyst_trajectory.ecsv` alone.
+For example, after generating the Pong shortcut in its default directory, run
+
+```python
+from astropy.table import QTable
+
+meta = QTable.read("output/generated/pong/fyst_trajectory.ecsv").meta
+print(meta["site_name"], meta["site_lat"], meta["site_lon"], meta["site_alt"])
+print(meta["generation"])
+```
+
+`generation` records the effective patch or window settings after any sample-rate
+override. Its `module` is null for the boresight, or gives the label, name, offsets
+in arcminutes and rotation in degrees for one bay or a midpoint. CLI runs include
+the YAML basename and SHA-256 digest as `input_file` and `input_sha256`.
+
+Keep `schedule.ecsv` for `save-trajectory-h5`. The writer checks its hash and
+compares the site fields present in the trajectory. It also accepts older
+trajectories without site or generation metadata.
+
 ## Scheduled patches: `patch-to-ecsv`
 
 FYST's scheduler decides when to observe. A patch is a YAML file of `ObservingPatch`

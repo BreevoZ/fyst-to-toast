@@ -7,6 +7,7 @@ os.environ["OMP_NUM_THREADS"] = "1"
 os.environ["OPENBLAS_NUM_THREADS"] = "1"
 
 import hashlib
+import json
 from dataclasses import asdict, replace
 from pathlib import Path
 from types import SimpleNamespace
@@ -253,6 +254,23 @@ def test_ecsv_writer_contract(tmp_path, case, duration_s, quickstart):
             if case == "pong":
                 assert set(schedule["scan_type"]) == {"pong"}
             site = schedule.meta
+            site_keys = {key for key in site if key.startswith("site_") or key == "telescope_name"}
+            assert site_keys == set(schema.ECSV_SITE_KEYS)
+            for key in site_keys:
+                assert samples.meta[key] == site[key]
+            for key in ("site_lat", "site_lon", "site_alt"):
+                assert samples.meta[key].unit == site[key].unit
+                assert samples.meta[key].value.tobytes() == site[key].value.tobytes()
+            generation = samples.meta["generation"]
+            assert generation == {
+                "patch": asdict(quickstart.example_patch(case)),
+                "overhead_preset": "fyst_default",
+                "start_utc": report["window_start_utc"],
+                "duration_s": duration_s,
+                "requested_sample_rate_hz": 10,
+                "module": None,
+            }
+            assert json.loads(json.dumps(generation)) == generation
             folder = tmp_path / "hdf5"
             folder.mkdir()
             files = schema.write_trajectory_blocks(
@@ -357,6 +375,9 @@ def test_custom_patch_and_sampling_override(tmp_path, timestep, rate):
     expected_params = dict(params)
     if rate is not None:
         expected_params["timestep"] = 1.0 / rate
+    generation = samples.meta["generation"]
+    assert generation["patch"] == {**asdict(patch), "scan_params": expected_params}
+    assert generation["requested_sample_rate_hz"] == report["requested_sample_rate_hz"]
     for (block, planned), metadata in zip(pairs, samples.meta[schema.ECSV_BLOCKS], strict=True):
         # FYST appends its solved cycle count to the caller's ordered parameters.
         saved_params = dict(block.metadata["scan_params"])
@@ -437,6 +458,11 @@ def test_crossing_ces_replays_exported_samples(tmp_path, export_patch, filename)
     exported_block, = samples.meta["blocks"]
     assert exported_block["requested_timestep_s"] == window["timestep"] == 0.2
     assert report["requested_sample_rate_hz"] == 5
+    generation = samples.meta["generation"]
+    assert generation["requested_sample_rate_hz"] == 5
+    assert generation["patch"]["scan_params"] == {**patch.scan_params, "timestep": 0.2}
+    assert patch.scan_params["timestep"] == 0.1
+    assert generation["overhead_preset"] == "science_only"
 
     (_, scan), = schedule_to_trajectories(timeline)
     assert window["az_window"] == [scan.config.az_start, scan.config.az_stop]
@@ -501,5 +527,10 @@ def test_scheduler_im1_boresight_to_h5(tmp_path, export_patch):
         source_sha256=hashlib.sha256((tmp_path / "fyst_trajectory.ecsv").read_bytes()).hexdigest(),
     )
     loaded = schema._load_trajectory_block(folder / name)
+    assert loaded.trajectory_info["generation"] == samples.meta["generation"]
+    assert loaded.trajectory_info["generation"]["module"] == {
+        "label": "IM1", "name": offset.name, "dx_arcmin": offset.dx, "dy_arcmin": offset.dy,
+        "instrument_rotation_deg": offset.instrument_rotation,
+    }
     np.testing.assert_array_equal(loaded.arrays["azimuth"], samples["az_deg"].to_value(u.rad))
     np.testing.assert_array_equal(loaded.arrays["elevation"], samples["el_deg"].to_value(u.rad))

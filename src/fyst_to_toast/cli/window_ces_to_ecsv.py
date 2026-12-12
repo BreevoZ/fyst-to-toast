@@ -33,7 +33,9 @@ import os
 from pathlib import Path
 from tempfile import gettempdir
 
-from ._common import checkout_root, configure_serial, finish_generation, generation_warnings
+from ._common import (
+    checkout_root, configure_serial, finish_generation, generation_warnings, read_yaml_input,
+)
 
 
 REPO = checkout_root()
@@ -69,7 +71,7 @@ def load_window(path):
 
     path = Path(path).expanduser()
     try:
-        data = yaml.safe_load(path.read_text())
+        data, yaml_source = read_yaml_input(path)
         check_keys(data, ("az_window", "elevation", "velocity"),
                    ("az_accel", "timestep", "module", "field"))
         window = data["az_window"]
@@ -100,6 +102,7 @@ def load_window(path):
             "velocity": data["velocity"], "az_accel": data.get("az_accel", 1.0),
             "sample_rate_hz": 1.0 / data["timestep"] if "timestep" in data else None,
             "detector_offset": offset, "detector_label": label, "field": field,
+            "yaml_source": yaml_source,
         }
     except (OSError, UnicodeError, yaml.YAMLError, TypeError, ValueError) as error:
         raise ValueError(f"Cannot load window {path}: {error}") from error

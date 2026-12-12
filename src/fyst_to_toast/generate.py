@@ -11,6 +11,7 @@ import math
 import warnings
 from collections import Counter
 from contextlib import contextmanager
+from copy import copy
 from dataclasses import asdict, replace
 from itertools import pairwise
 from pathlib import Path
@@ -281,6 +282,47 @@ def build_trajectory_table(
     return samples
 
 
+def _plain_config(value):
+    """Convert FYST read-only dicts, tuples and NumPy scalars to plain YAML values."""
+    import numpy as np
+
+    if isinstance(value, dict):
+        return {key: _plain_config(item) for key, item in value.items()}
+    if isinstance(value, (tuple, list)):
+        return [_plain_config(item) for item in value]
+    if isinstance(value, np.generic):
+        return value.item()
+    return value
+
+
+def _write_trajectory(samples, schedule, generation, offset, label, yaml_source):
+    """Attach the schedule's site and the effective inputs before writing samples."""
+    from astropy import units as u
+    from astropy.table import QTable
+
+    meta = QTable.read(schedule).meta
+    for key in schema.ECSV_SITE_KEYS:
+        value = meta[key]
+        if isinstance(value, u.Quantity):
+            # Independent unit objects keep YAML anchors in the original column header.
+            value = u.Quantity(value.value, copy(value.unit), dtype=value.dtype)
+        samples.meta[key] = value
+
+    if offset is not None and label is None and offset.name:
+        label = offset.name.removeprefix("PrimeCam-")
+    generation["module"] = None if offset is None else {
+        "label": label, "name": offset.name,
+        "dx_arcmin": offset.dx, "dy_arcmin": offset.dy,
+        "instrument_rotation_deg": offset.instrument_rotation,
+    }
+    if yaml_source is not None:
+        filename, digest = yaml_source
+        generation["input_file"] = Path(filename).name
+        generation["input_sha256"] = digest
+    samples.meta[schema.ECSV_GENERATION] = _plain_config(generation)
+    samples.write(schedule.with_name("fyst_trajectory.ecsv"), format="ascii.ecsv")
+
+
 def _initial_report(
     patch, label, timeline, start, duration_s, iers_path
 ):
@@ -349,6 +391,7 @@ def generate_trajectory(
     iers_file=None,
     overwrite=False,
     debug=False,
+    yaml_source=None,
 ):
     """Generate artifacts from a FYST ObservingPatch and return their report.
 
@@ -368,6 +411,7 @@ def generate_trajectory(
     ``sample_rate_hz`` overrides the timestep on a copy, leaving ``patch``
     unchanged. If omitted, use the patch timestep or FYST's default.
     Optional ``detector_label`` records the module name in the report and schedule.
+    The CLI supplies ``yaml_source=(filename, sha256)`` for the trajectory header.
     """
     import numpy as np
     from astropy.time import Time
@@ -426,7 +470,14 @@ def generate_trajectory(
         samples = build_trajectory_table(
             label, science_timeline, pairs, source
         )
-        samples.write(folder / "fyst_trajectory.ecsv", format="ascii.ecsv")
+        generation = {
+            "patch": asdict(patch),
+            "overhead_preset": report["overhead_preset"],
+            "start_utc": report["window_start_utc"],
+            "duration_s": report["window_s"],
+            "requested_sample_rate_hz": report["requested_sample_rate_hz"],
+        }
+        _write_trajectory(samples, source, generation, patch.detector_offset, detector_label, yaml_source)
         for summary, block in zip(
             report["science_blocks"], samples.meta[schema.ECSV_BLOCKS], strict=True
         ):
@@ -504,6 +555,7 @@ def generate_window_ces(
     iers_file=None,
     overwrite=False,
     debug=False,
+    yaml_source=None,
 ):
     """Export a native fixed-azimuth-window CES without running the scheduler.
 
@@ -512,6 +564,7 @@ def generate_window_ces(
     actual first and last samples. ``detector_offset`` is a FYST InstrumentOffset
     or None, and ``field`` is an optional FieldRegion for FYST's drift warnings.
     Optional ``detector_label`` records the module name in the report and schedule.
+    The CLI supplies ``yaml_source=(filename, sha256)`` for the trajectory header.
     Omit ``sample_rate_hz`` to retain FYST's default timestep.
     A finite positive ``max_block_s`` splits the built duration D into
     ceil(D / max_block_s) equal spans. None or a limit >= D keeps the whole
@@ -626,7 +679,10 @@ def generate_window_ces(
             "ces_window", timeline, pairs, source, generator=planner,
             scan_clock=absolute if len(blocks) > 1 else None,
         )
-        samples.write(folder / "fyst_trajectory.ecsv", format="ascii.ecsv")
+        generation = dict(report["planner_inputs"])
+        if len(blocks) > 1:
+            generation["max_block_s"] = float(max_block_s)
+        _write_trajectory(samples, source, generation, detector_offset, detector_label, yaml_source)
         values, counts = np.unique(samples[schema.ECSV_SCAN_FLAG], return_counts=True)
         report["flag_value_counts"] = {
             str(int(value)): int(count) for value, count in zip(values, counts, strict=True)

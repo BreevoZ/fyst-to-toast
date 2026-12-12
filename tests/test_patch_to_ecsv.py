@@ -5,6 +5,7 @@ import os
 for key in ("MPI_DISABLE", "OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS"):
     os.environ[key] = "1"
 
+import hashlib
 import json
 import sys
 
@@ -76,6 +77,13 @@ def test_cli_custom_yaml_completes(quickstart, custom_patch_file, tmp_path, monk
     assert samples.meta["case"] == "pong"
     assert len(samples) == report["total_science_samples"] > 0
     expected_step = 0.25 if rate is None else 1.0 / rate
+    generation = samples.meta["generation"]
+    assert generation["input_file"] == custom_patch_file.name
+    assert generation["input_sha256"] == hashlib.sha256(original).hexdigest()
+    assert generation["patch"]["scan_params"]["timestep"] == expected_step
+    assert generation["requested_sample_rate_hz"] == report["requested_sample_rate_hz"]
+    assert generation["module"] is None
+    assert str(tmp_path) not in json.dumps(generation)
     assert all(block["requested_timestep_s"] == expected_step for block in samples.meta["blocks"])
     assert custom_patch_file.read_bytes() == original
 
@@ -180,6 +188,14 @@ def test_cli_patch_midpoint(quickstart, tmp_path, monkeypatch):
     schedule = read_timeline(folder / "schedule.ecsv")
     assert report["detector_label"] == schedule.metadata["detector_label"] == "IM5+IM6"
     assert schedule.science_blocks[0].metadata["detector_offset"]["name"] == "PrimeCam-IM5+IM6"
+    generation = QTable.read(folder / "fyst_trajectory.ecsv").meta["generation"]
+    offset = schedule.science_blocks[0].metadata["detector_offset"]
+    assert generation["patch"]["detector_offset"] == offset
+    assert generation["module"] == {
+        "label": "IM5+IM6", "name": "PrimeCam-IM5+IM6",
+        "dx_arcmin": offset["dx"], "dy_arcmin": offset["dy"],
+        "instrument_rotation_deg": offset["instrument_rotation"],
+    }
 
 
 @pytest.mark.parametrize("module", ["i6", "unknown-module"])
