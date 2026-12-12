@@ -18,10 +18,15 @@ dependencies = [
     "traitlets",
 ]
 
+[project.scripts]
+patch-to-ecsv = "fyst_to_toast.cli.patch_to_ecsv:main"
+window-ces-to-ecsv = "fyst_to_toast.cli.window_ces_to_ecsv:main"
+save-trajectory-h5 = "fyst_to_toast.cli.save_trajectory_h5:main"
+
 [project.optional-dependencies]
-# Used by fyst_to_toast.generate, the two generation scripts and optional FYST tests.
+# Used by fyst_to_toast.generate, the two generation commands and optional FYST tests.
 # Window CES uses the window form of plan_constant_el_scan, TimelineBlock.from_window_scan and IM bays.
-fyst = ["fyst-trajectories>=0.15"]
+fyst = ["fyst-trajectories>=0.15", "pyyaml>=6.0"]
 
 [tool.setuptools.packages.find]
 where = ["src"]

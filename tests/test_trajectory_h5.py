@@ -310,8 +310,8 @@ def test_legacy_nonzero_roll(ces_path, tmp_path):
 
 
 def test_writer_rejects_conflicting_roll(tmp_path, monkeypatch, capsys):
-    import runpy
     import sys
+    from fyst_to_toast.cli import save_trajectory_h5
 
     samples = QTable({schema.ECSV_BORESIGHT_ROLL_DEG: np.zeros(3) * u.deg})
     samples.meta.update(
@@ -335,10 +335,10 @@ def test_writer_rejects_conflicting_roll(tmp_path, monkeypatch, capsys):
     samples.write(source)
     (tmp_path / "schedule.ecsv").write_text("unused: rejected before reading schedule")
     monkeypatch.setattr(
-        sys, "argv", ["save_trajectory_h5.py", str(source), "--roll-deg", "1"]
+        sys, "argv", ["save-trajectory-h5", str(source), "--roll-deg", "1"]
     )
     with pytest.raises(SystemExit) as error:
-        runpy.run_path(str(REPO / "scripts/save_trajectory_h5.py"), run_name="__main__")
+        save_trajectory_h5.main()
     assert error.value.code == 2
     assert "non-default --roll-deg" in capsys.readouterr().err
     assert not (tmp_path / "hdf5").exists()

@@ -3,10 +3,10 @@ r"""Replay one fixed-azimuth-window CES at a given start time and duration.
 Use this to reproduce a row of an observing plan (azimuth window, elevation,
 start, duration), such as a line of the Prime-Cam season schedule. FYST's
 planner runs directly: no scheduler, calibrations or wait for the field's pass.
-To let FYST choose the time, use patch_to_ecsv.py with az_min/az_max.
+To let FYST choose the time, use patch-to-ecsv with az_min/az_max.
 
 Examples (from the repository root):
-  python scripts/window_ces_to_ecsv.py \
+  window-ces-to-ecsv \
       --window-file examples/windows/deep56_e50_rising.yaml \
       --start 2026-08-13T03:48:45.147 --duration-s 14400
 
@@ -32,20 +32,16 @@ import os
 from pathlib import Path
 from tempfile import gettempdir
 
-# Configure serial execution before NumPy / TOAST / FYST imports.
-os.environ["MPI_DISABLE"] = "1"
-os.environ["OMP_NUM_THREADS"] = "1"
-os.environ["OPENBLAS_NUM_THREADS"] = "1"
-
-from fyst_to_toast.generate import generate_window_ces, make_field_region, resolve_module
+from ._common import checkout_root, configure_serial
 
 
-REPO = Path(__file__).resolve().parents[1]
+REPO = checkout_root()
 
 
 def load_window(path):
     """Validate a YAML scan definition and resolve its FYST planner arguments."""
     import yaml
+    from fyst_to_toast.generate import make_field_region, resolve_module
 
     def check_keys(data, required, optional=(), prefix=""):
         if not isinstance(data, Mapping):
@@ -109,8 +105,10 @@ def load_window(path):
 
 
 def main():
+    configure_serial()
     parser = argparse.ArgumentParser(
-        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter,
+        prog="window-ces-to-ecsv", description=__doc__,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     parser.add_argument(
         "--window-file", type=Path, required=True, metavar="PATH", help="YAML scan definition",
@@ -128,13 +126,13 @@ def main():
     )
     parser.add_argument(
         "--output-dir", type=Path,
-        help="Default: output/generated/<YAML stem>/ in this repository",
+        help="Default: output/generated/<YAML stem>/ under the checkout or current directory",
     )
     parser.add_argument(
         "--iers-file", type=Path, help="Offline IERS-A table; defaults to Astropy bundled data",
     )
     parser.add_argument(
-        "--overwrite", action="store_true", help="Allow replacing this script's three output files",
+        "--overwrite", action="store_true", help="Allow replacing this command's three output files",
     )
     args = parser.parse_args()
     for name in ("duration_s", "sample_rate", "max_block_s"):
@@ -151,7 +149,7 @@ def main():
 
     folder = (
         args.output_dir.expanduser().resolve()
-        if args.output_dir else REPO / "output/generated" / window_path.stem
+        if args.output_dir else (REPO or Path.cwd()) / "output/generated" / window_path.stem
     )
     outputs = [folder / name for name in ("schedule.ecsv", "fyst_trajectory.ecsv", "report.json")]
     if not args.overwrite and any(path.exists() for path in outputs):
@@ -171,6 +169,7 @@ def main():
     from astropy.coordinates import solar_system_ephemeris
     from astropy.time import Time
     from astropy.utils import iers
+    from fyst_to_toast.generate import generate_window_ces
 
     iers.conf.auto_download = False
     # Offline runs may use bundled predictions older than Astropy's age limit.

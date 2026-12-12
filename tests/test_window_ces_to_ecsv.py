@@ -5,7 +5,6 @@ import os
 for key in ("MPI_DISABLE", "OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS"):
     os.environ[key] = "1"
 
-import importlib.util
 import json
 from pathlib import Path
 import sys
@@ -27,12 +26,9 @@ TEMPLATE = REPO / "examples/windows/deep56_e50_rising.yaml"
 
 @pytest.fixture(scope="module")
 def window_cli():
-    spec = importlib.util.spec_from_file_location(
-        "window_ces_to_ecsv", REPO / "scripts/window_ces_to_ecsv.py",
-    )
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
+    from fyst_to_toast.cli import window_ces_to_ecsv
+
+    return window_ces_to_ecsv
 
 
 @pytest.fixture
@@ -63,7 +59,7 @@ def restore_astropy_settings():
 
 
 @pytest.fixture
-def captured(window_cli, monkeypatch):
+def captured(monkeypatch):
     calls = []
 
     def capture(output_dir, **kwargs):
@@ -75,7 +71,7 @@ def captured(window_cli, monkeypatch):
         output_dir.mkdir(parents=True, exist_ok=True)
         return {"status": "complete"}
 
-    monkeypatch.setattr(window_cli, "generate_window_ces", capture)
+    monkeypatch.setattr("fyst_to_toast.generate.generate_window_ces", capture)
     return calls
 
 
@@ -84,7 +80,7 @@ def reject(window_cli, required, tmp_path, monkeypatch, capsys):
     def run(*arguments, messages=()):
         folder = tmp_path / "generated"
         monkeypatch.setattr(sys, "argv", [
-            "window_ces_to_ecsv.py", *required, "--output-dir", str(folder), *arguments,
+            "window-ces-to-ecsv", *required, "--output-dir", str(folder), *arguments,
         ])
         with pytest.raises(SystemExit) as error:
             window_cli.main()
@@ -96,9 +92,13 @@ def reject(window_cli, required, tmp_path, monkeypatch, capsys):
     return run
 
 
-def test_cli_defaults(window_cli, required, window_file, captured, tmp_path, monkeypatch, capsys):
-    monkeypatch.setattr(window_cli, "REPO", tmp_path)
-    monkeypatch.setattr(sys, "argv", ["window_ces_to_ecsv.py", *required])
+@pytest.mark.parametrize("checkout", [True, False])
+def test_cli_defaults(window_cli, required, window_file, captured, tmp_path, monkeypatch, capsys,
+                      checkout):
+    monkeypatch.setattr(window_cli, "REPO", tmp_path if checkout else None)
+    if not checkout:
+        monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(sys, "argv", ["window-ces-to-ecsv", *required])
     window_cli.main()
     folder, kwargs = captured[0]
     assert folder == tmp_path / "output/generated" / window_file.stem
@@ -121,7 +121,7 @@ def test_cli_defaults(window_cli, required, window_file, captured, tmp_path, mon
 def test_cli_template(window_cli, required, captured, tmp_path, monkeypatch, rate):
     original = TEMPLATE.read_bytes()
     folder = tmp_path / "generated"
-    argv = ["window_ces_to_ecsv.py", *required, "--window-file", str(TEMPLATE),
+    argv = ["window-ces-to-ecsv", *required, "--window-file", str(TEMPLATE),
             "--output-dir", str(folder)]
     if rate is not None:
         argv.extend(["--sample-rate", str(rate)])
@@ -154,7 +154,7 @@ def test_cli_optional_inputs(window_cli, required, window_file, captured, tmp_pa
     monkeypatch.setattr(iers.IERS_A, "open", open_table)
     folder = tmp_path / "generated"
     monkeypatch.setattr(sys, "argv", [
-        "window_ces_to_ecsv.py", *required, "--output-dir", str(folder),
+        "window-ces-to-ecsv", *required, "--output-dir", str(folder),
         "--sample-rate", "20", "--max-block-s", "42", "--iers-file", str(table_path), "--overwrite",
     ])
     window_cli.main()
@@ -171,7 +171,7 @@ def test_cli_window_midpoint(window_cli, window_file, required, tmp_path, monkey
         stream.write("module: [IM0, IM5]\n")
     folder = tmp_path / "generated"
     monkeypatch.setattr(sys, "argv", [
-        "window_ces_to_ecsv.py", *required, "--output-dir", str(folder),
+        "window-ces-to-ecsv", *required, "--output-dir", str(folder),
     ])
     window_cli.main()
     report = json.loads((folder / "report.json").read_text())
@@ -308,7 +308,7 @@ def test_cli_existing_output(window_cli, required, captured, tmp_path, monkeypat
     path = tmp_path / name
     path.write_text("keep")
     monkeypatch.setattr(sys, "argv", [
-        "window_ces_to_ecsv.py", *required, "--output-dir", str(tmp_path),
+        "window-ces-to-ecsv", *required, "--output-dir", str(tmp_path),
     ])
     with pytest.raises(SystemExit) as error:
         window_cli.main()
@@ -325,7 +325,7 @@ def test_cli_bad_iers_file(window_cli, required, captured, tmp_path, monkeypatch
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text("not an IERS table")
     monkeypatch.setattr(sys, "argv", [
-        "window_ces_to_ecsv.py", *required, "--output-dir", str(folder),
+        "window-ces-to-ecsv", *required, "--output-dir", str(folder),
         "--iers-file", str(path), "--overwrite",
     ])
     with pytest.raises(SystemExit) as error:
@@ -348,7 +348,7 @@ def test_cli_september_offline(window_cli, required, window_file, tmp_path, monk
     window_file.write_text("az_window: [283, 309]\nelevation: 50\nvelocity: 1\ntimestep: 0.1\n")
     folder = tmp_path / "generated"
     monkeypatch.setattr(sys, "argv", [
-        "window_ces_to_ecsv.py", *required, "--start", "2026-09-11T06:32:37.457",
+        "window-ces-to-ecsv", *required, "--start", "2026-09-11T06:32:37.457",
         "--output-dir", str(folder),
     ])
     window_cli.main()

@@ -1,8 +1,8 @@
 r"""Write an existing FYST trajectory ECSV as TOAST Observation HDF5.
 
 Examples (from the repository root, after generating a CES run):
-  python scripts/save_trajectory_h5.py output/generated/ces/fyst_trajectory.ecsv
-  python scripts/save_trajectory_h5.py output/generated/ces/fyst_trajectory.ecsv \
+  save-trajectory-h5 output/generated/ces/fyst_trajectory.ecsv
+  save-trajectory-h5 output/generated/ces/fyst_trajectory.ecsv \
       --output-dir output/ces_hdf5 --overwrite
 
 Reads fyst_trajectory.ecsv and schedule.ecsv beside it (or --schedule PATH).
@@ -10,7 +10,7 @@ Writes hdf5/ beside the trajectory unless --output-dir is supplied.
 
 Adapted from the author's earlier local FYST example (source SHA-256 ca2c9b3e…).
 Preserve native blocks, samples, five illustrative detectors, and the TOAST SaveHDF5 schema.
-This script is independent of SimFYST; it neither generates motion nor implements its H5 reader.
+This command is independent of SimFYST and only writes H5 files from existing trajectories.
 """
 
 import argparse
@@ -20,6 +20,8 @@ import os
 import re
 from pathlib import Path
 from tempfile import gettempdir
+
+from ._common import configure_serial
 
 
 def read_site_metadata(schedule):
@@ -38,7 +40,8 @@ def read_site_metadata(schedule):
 
 def parse_args():
     parser = argparse.ArgumentParser(
-        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter,
+        prog="save-trajectory-h5", description=__doc__,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     parser.add_argument(
         "trajectory", type=Path, help="Input fyst_trajectory.ecsv"
@@ -71,6 +74,7 @@ def parse_args():
 
 
 def main():
+    configure_serial()
     parser, args = parse_args()
     source = args.trajectory.expanduser().resolve()
     schedule = (
@@ -84,10 +88,6 @@ def main():
     if args.iers_file is not None and not args.iers_file.expanduser().is_file():
         parser.error(f"IERS file not found: {args.iers_file}")
 
-    # Configure serial execution for this CLI; the package leaves MPI / thread settings unchanged.
-    os.environ["MPI_DISABLE"] = "1"
-    os.environ["OMP_NUM_THREADS"] = "1"
-    os.environ["OPENBLAS_NUM_THREADS"] = "1"
     for key in ("MPLCONFIGDIR", "XDG_CACHE_HOME", "NUMBA_CACHE_DIR"):
         cache = Path(gettempdir()) / "fyst-to-toast" / key.lower()
         cache.mkdir(parents=True, exist_ok=True)

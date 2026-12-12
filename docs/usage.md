@@ -1,11 +1,16 @@
 # Usage
 
-Commands run from the repository root, with `MPI_DISABLE=1 OMP_NUM_THREADS=1
-OPENBLAS_NUM_THREADS=1` set before NumPy or TOAST is imported. Both generation
-scripts use Astropy's bundled IERS data and never download; `--iers-file` supplies
-another offline table, and the report records it as `iers_auto_max_age`.
+Examples below use paths relative to the repository root. Each [command](../README.md#quick-start)
+also runs as a Python module, e.g. `python -m fyst_to_toast.cli.patch_to_ecsv --help`.
+The CLIs set `MPI_DISABLE=1 OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1` before numerical
+imports. Set these variables yourself for the Python API. Both generation commands use
+Astropy's bundled IERS data offline. Use `--iers-file` to supply a local table.
 
-## Scheduled patches: `patch_to_ecsv.py`
+Both generators default to `output/generated/<case or YAML stem>/` under the source
+checkout for editable installs, or under the current directory for wheel installs.
+Use `--output-dir` to choose another location.
+
+## Scheduled patches: `patch-to-ecsv`
 
 FYST's scheduler decides when to observe. A patch is a YAML file of `ObservingPatch`
 arguments plus an optional `module:`. The [templates](../examples/patches/) list every
@@ -19,12 +24,12 @@ key FYST accepts for their scan type, with defaults:
 
 ```bash
 cp examples/patches/pong.yaml my_patch.yaml   # edit the field and scan parameters
-python scripts/patch_to_ecsv.py --patch-file my_patch.yaml --start 2026-03-15T01:00:00
+patch-to-ecsv --patch-file my_patch.yaml --start 2026-03-15T01:00:00
 ```
 
-- Use a case shortcut (`ces`, `daisy`, `pong`) or `--patch-file`; custom files need `--start`.
-  The scheduling window is 10800 s unless `--duration-s` is given. Output defaults to
-  `output/generated/<case or YAML stem>/`.
+- In a source checkout, use a shortcut (`ces`, `daisy`, `pong`) or supply your own YAML.
+  Wheel installs require `--patch-file PATH --start UTC`. All custom patch files need
+  `--start`. The scheduling window is 10800 s unless `--duration-s` is given.
 - The CLI is science-only by default: calibration durations are 0, but slews and settle
   time remain. `--with-calibrations` uses FYST's default calibrations.
 - Use `module: IM1` for one Prime-Cam bay (`IM0`..`IM6`) or `module: [IM5, IM6]` for
@@ -53,7 +58,7 @@ with solar_system_ephemeris.set("builtin"):
                                  duration_s=1800, overhead_model=science_only_overhead())
 ```
 
-## Replaying a window: `window_ces_to_ecsv.py`
+## Replaying a window: `window-ces-to-ecsv`
 
 Reproduces one row of an observing plan (azimuth window, elevation, start, duration),
 such as a line of the Prime-Cam season schedule. FYST's planner runs directly: no
@@ -61,9 +66,9 @@ scheduler, calibrations or wait for the field's pass.
 
 ```bash
 export RUN_DIR=output/generated/deep56_e50_rising
-python scripts/window_ces_to_ecsv.py --window-file examples/windows/deep56_e50_rising.yaml \
+window-ces-to-ecsv --window-file examples/windows/deep56_e50_rising.yaml \
     --start 2026-08-13T03:48:45.147 --duration-s 14400
-python scripts/save_trajectory_h5.py "$RUN_DIR/fyst_trajectory.ecsv"
+save-trajectory-h5 "$RUN_DIR/fyst_trajectory.ecsv"
 ```
 
 The [template](../examples/windows/deep56_e50_rising.yaml) has the required `az_window`,
@@ -76,7 +81,8 @@ for sample.
 
 ## Loading the observations
 
-`save_trajectory_h5.py` writes one H5 file per block and a `files.json` manifest;
+`save-trajectory-h5` writes one H5 file per block and a `files.json` manifest
+in `hdf5/` beside the trajectory unless you supply `--output-dir`.
 `SimFYST` turns them into TOAST Observations without resampling.
 
 ```python

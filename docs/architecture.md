@@ -9,15 +9,17 @@ The implementation defines the contract in
 ```text
 generate.py -> FYST scheduler -> full_timeline.ecsv + schedule.ecsv
             -> FYST trajectory reconstruction -> fyst_trajectory.ecsv
-save_trajectory_h5.py -> native TOAST SaveHDF5 -> one H5 per block + files.json
+save-trajectory-h5 -> native TOAST SaveHDF5 -> one H5 per block + files.json
 SimFYST -> loader -> validated arrays -> caller Telescope -> TOAST Observations
 ```
 
 Only [generate.py](../src/fyst_to_toast/generate.py) imports FYST within the runtime
 package. The writer, loader, and SimFYST consume files without importing FYST;
 examples and optional contract tests may import it directly.
-The library does not set MPI/thread environment variables or configure IERS.
-Callers configure these before numerical imports and coordinate transformations.
+Importing the [CLI modules](../src/fyst_to_toast/cli/) loads no NumPy, TOAST or FYST.
+Each command's `main()` sets the serial environment before numerical imports and
+configures offline IERS before coordinate transformations. Library callers configure
+their own environment and IERS.
 
 ## Generation and ECSV
 
@@ -26,11 +28,12 @@ with FYST's default overhead, then reconstructs science trajectories from the
 written schedule. It preserves scan/subscan IDs, samples, and block boundaries.
 `generate_trajectory(patch, output_dir, *, start, duration_s, sample_rate_hz=None,
 overhead_model=None, iers_file=None, overwrite=False)` requires a FYST `ObservingPatch`, an Astropy
-`Time` or UTC ISO start, and a scheduling duration including overhead. The
-quick-start script loads `ObservingPatch` arguments with `yaml.safe_load` from
+`Time` or UTC ISO start, and a scheduling duration including overhead.
+`patch-to-ecsv` loads `ObservingPatch` arguments with `yaml.safe_load` from
 `examples/patches/{ces,daisy,pong}.yaml` or a caller's `--patch-file PATH`.
-Exactly one case shortcut or patch file is required; patch files also require
-`--start`. The script owns the case reference starts and 10800-second window;
+Shortcuts require a source checkout, identified relative to the CLI module by
+`pyproject.toml` and `examples/patches/`. Wheel users supply `--patch-file PATH`
+and `--start UTC`. The CLI owns the case reference starts and 10800-second window;
 the YAML templates own the scan parameters, including their 0.1-second timestep.
 Invalid YAML or rejected constructor arguments produce a CLI error naming the file.
 The library has no example inputs. A window without science
@@ -56,7 +59,7 @@ The `case` label remains `ces`, `daisy` or `pong`, derived from `scan_type`
 (`constant_el` maps to `ces`), preserving downstream H5 names. Other scan types
 raise `ValueError`; non-patch inputs raise `TypeError`.
 
-For FYST >= 0.15, `scripts/window_ces_to_ecsv.py` calls `generate_window_ces`, which
+For FYST >= 0.15, `window-ces-to-ecsv` calls `generate_window_ces`, which
 uses the window form of `plan_constant_el_scan` and writes one block with
 `TimelineBlock.from_window_scan` without scheduler calibrations, slews or subscan splitting.
 The CLI requires `--window-file PATH`,
@@ -67,7 +70,9 @@ and `field`. Unknown/missing keys and invalid types fail before output is create
 schedule header. `field` supplies exactly `ra_center`, `dec_center`, `width`,
 `height` to `FieldRegion` for drift warnings. `--sample-rate HZ` overrides the YAML
 timestep via the existing library API; omitting both retains FYST's default.
-Output defaults to `output/generated/<YAML stem>/` unless `--output-dir` is given.
+Both generation commands default to `output/generated/<case or YAML stem>/` under
+the checkout root or, outside a checkout, the current directory. An explicit
+`--output-dir` overrides this default.
 Outputs are `schedule.ecsv`, `fyst_trajectory.ecsv` and `report.json`, followed by
 the usual H5 writer. The schedule records the scan for `schedule_to_trajectories`
 to rebuild sample for sample. The trajectory ECSV holds the exported samples.

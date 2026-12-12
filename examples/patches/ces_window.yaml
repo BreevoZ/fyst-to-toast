@@ -1,10 +1,10 @@
 # CES over a fixed azimuth window: FYST sweeps az_min..az_max and times the visit
 # by the field's pass on that side of the meridian, with optional calibrations.
 # To replay an observing-plan row at its own start time, use
-# scripts/window_ces_to_ecsv.py instead.
+# window-ces-to-ecsv instead.
 # Example: Deep56 rising window, observed with the Prime-Cam bay IM1
 # (an example bay, not a deployed module position). Run with, e.g.:
-#   python scripts/patch_to_ecsv.py --patch-file examples/patches/ces_window.yaml \
+#   patch-to-ecsv --patch-file examples/patches/ces_window.yaml \
 #       --start 2026-08-13T03:20:45.147 --duration-s 16080
 # Angles in deg, speeds in deg/s, times in s. Other keys as in ces.yaml.
 name: Deep56 rising window

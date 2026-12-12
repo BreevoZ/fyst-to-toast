@@ -58,7 +58,7 @@ def test_cli_custom_yaml_completes(quickstart, custom_patch_file, tmp_path, monk
     folder = tmp_path / "generated"
     original = custom_patch_file.read_bytes()
     argv = [
-        "patch_to_ecsv.py", "--patch-file", str(custom_patch_file),
+        "patch-to-ecsv", "--patch-file", str(custom_patch_file),
         "--start", "2026-03-15T04:00:00", "--duration-s", "1800",
         "--output-dir", str(folder),
     ]
@@ -82,7 +82,7 @@ def test_cli_custom_yaml_completes(quickstart, custom_patch_file, tmp_path, monk
 
 def test_cli_reports_go_tcs_rate_limit(quickstart, tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(sys, "argv", [
-        "patch_to_ecsv.py", "ces", "--sample-rate", "25", "--output-dir", str(tmp_path),
+        "patch-to-ecsv", "ces", "--sample-rate", "25", "--output-dir", str(tmp_path),
     ])
     with pytest.raises(SystemExit) as error:
         quickstart.main()
@@ -109,7 +109,7 @@ def test_cli_patch_module(quickstart, tmp_path, monkeypatch, case):
     assert patch.detector_offset == offset
     folder = tmp_path / "generated"
     monkeypatch.setattr(sys, "argv", [
-        "patch_to_ecsv.py", "--patch-file", str(path), "--start", quickstart.DEFAULT_START[case],
+        "patch-to-ecsv", "--patch-file", str(path), "--start", quickstart.DEFAULT_START[case],
         "--duration-s", "1800", "--output-dir", str(folder),
     ])
     quickstart.main()
@@ -136,7 +136,7 @@ def test_cli_patch_midpoint(quickstart, tmp_path, monkeypatch):
     path.write_text((quickstart.PATCH_DIR / path.name).read_text() + "module: [IM5, IM6]\n")
     folder = tmp_path / "generated"
     monkeypatch.setattr(sys, "argv", [
-        "patch_to_ecsv.py", "--patch-file", str(path), "--start", quickstart.DEFAULT_START["pong"],
+        "patch-to-ecsv", "--patch-file", str(path), "--start", quickstart.DEFAULT_START["pong"],
         "--duration-s", "1800", "--output-dir", str(folder),
     ])
     quickstart.main()
@@ -155,7 +155,7 @@ def test_cli_rejects_patch_module(quickstart, custom_patch_file, tmp_path, monke
         stream.write(f"module: {module}\n")
     folder = tmp_path / "generated"
     monkeypatch.setattr(sys, "argv", [
-        "patch_to_ecsv.py", "--patch-file", str(custom_patch_file),
+        "patch-to-ecsv", "--patch-file", str(custom_patch_file),
         "--start", quickstart.DEFAULT_START["pong"], "--output-dir", str(folder),
     ])
     with pytest.raises(KeyError) as native:
@@ -171,9 +171,9 @@ def test_cli_propagates_other_generation_errors(quickstart, tmp_path, monkeypatc
     def fail(*args, **kwargs):
         raise ValueError("unrelated generation error")
 
-    monkeypatch.setattr(quickstart, "generate_trajectory", fail)
+    monkeypatch.setattr("fyst_to_toast.generate.generate_trajectory", fail)
     monkeypatch.setattr(sys, "argv", [
-        "patch_to_ecsv.py", "ces", "--sample-rate", "25", "--output-dir", str(tmp_path),
+        "patch-to-ecsv", "ces", "--sample-rate", "25", "--output-dir", str(tmp_path),
     ])
     with pytest.raises(ValueError, match="unrelated generation error"):
         quickstart.main()
@@ -187,7 +187,7 @@ def test_cli_propagates_other_generation_errors(quickstart, tmp_path, monkeypatc
 def test_cli_requires_one_input_and_custom_start(quickstart, tmp_path, monkeypatch, capsys,
                                              selection, message):
     folder = tmp_path / "generated"
-    monkeypatch.setattr(sys, "argv", ["patch_to_ecsv.py", *selection, "--output-dir", str(folder)])
+    monkeypatch.setattr(sys, "argv", ["patch-to-ecsv", *selection, "--output-dir", str(folder)])
     with pytest.raises(SystemExit) as error:
         quickstart.main()
     assert error.value.code == 2
@@ -206,7 +206,7 @@ def test_cli_rejects_invalid_patch(quickstart, custom_patch_file, tmp_path, monk
     custom_patch_file.write_text(yaml.safe_dump(data, sort_keys=False))
     folder = tmp_path / "generated"
     monkeypatch.setattr(sys, "argv", [
-        "patch_to_ecsv.py", "--patch-file", str(custom_patch_file),
+        "patch-to-ecsv", "--patch-file", str(custom_patch_file),
         "--start", "2026-03-15T04:00:00", "--output-dir", str(folder),
     ])
     with pytest.raises(SystemExit) as error:
@@ -224,7 +224,7 @@ def test_cli_rejects_invalid_yaml(quickstart, tmp_path, monkeypatch, capsys, con
     path.write_text(content)
     folder = tmp_path / "generated"
     monkeypatch.setattr(sys, "argv", [
-        "patch_to_ecsv.py", "--patch-file", str(path),
+        "patch-to-ecsv", "--patch-file", str(path),
         "--start", "2026-03-15T04:00:00", "--output-dir", str(folder),
     ])
     with pytest.raises(SystemExit) as error:
@@ -235,10 +235,10 @@ def test_cli_rejects_invalid_yaml(quickstart, tmp_path, monkeypatch, capsys, con
     assert not folder.exists()
 
 
-@pytest.mark.parametrize("custom", [False, True])
+@pytest.mark.parametrize("custom,checkout", [(False, True), (True, True), (True, False)])
 @pytest.mark.parametrize("with_calibrations", [False, True])
 def test_cli_default_output_directory(
-    quickstart, custom_patch_file, tmp_path, monkeypatch, custom, with_calibrations,
+    quickstart, custom_patch_file, tmp_path, monkeypatch, custom, checkout, with_calibrations,
 ):
     # Capture the destination without writing into the repository's default output/.
     calls = []
@@ -248,13 +248,15 @@ def test_cli_default_output_directory(
         output_dir.mkdir(parents=True)
         return {"status": "complete"}
 
-    monkeypatch.setattr(quickstart, "REPO", tmp_path)
-    monkeypatch.setattr(quickstart, "generate_trajectory", capture)
+    monkeypatch.setattr(quickstart, "REPO", tmp_path if checkout else None)
+    if not checkout:
+        monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr("fyst_to_toast.generate.generate_trajectory", capture)
     selection = (["--patch-file", str(custom_patch_file), "--start", "2026-03-15T04:00:00"]
                  if custom else ["ces"])
     if with_calibrations:
         selection.append("--with-calibrations")
-    monkeypatch.setattr(sys, "argv", ["patch_to_ecsv.py", *selection])
+    monkeypatch.setattr(sys, "argv", ["patch-to-ecsv", *selection])
     quickstart.main()
     patch, folder, kwargs = calls[0]
     assert isinstance(patch, ObservingPatch)

@@ -3,15 +3,15 @@ r"""Schedule a patch with FYST and export its per-sample ECSV (the default entry
 FYST's scheduler decides when to observe: a crossing CES, a CES over a fixed
 azimuth window (scan_params az_min/az_max), pong or daisy, with optional
 calibrations and an optional Prime-Cam module. To replay a given observing-plan
-row at its own start time, use window_ces_to_ecsv.py instead.
+row at its own start time, use window-ces-to-ecsv instead.
 
 Examples (from the repository root):
-  python scripts/patch_to_ecsv.py ces  # or daisy, pong
-  python scripts/patch_to_ecsv.py --patch-file examples/patches/ces.yaml \
+  patch-to-ecsv ces  # or daisy, pong
+  patch-to-ecsv --patch-file examples/patches/ces.yaml \
       --start 2026-08-02T01:25:00.000 --duration-s 10800
-  python scripts/patch_to_ecsv.py ces --with-calibrations
-  python scripts/patch_to_ecsv.py ces --sample-rate 5
-  python scripts/patch_to_ecsv.py --patch-file examples/patches/ces_window.yaml \
+  patch-to-ecsv ces --with-calibrations
+  patch-to-ecsv ces --sample-rate 5
+  patch-to-ecsv --patch-file examples/patches/ces_window.yaml \
       --start 2026-08-13T03:20:45.147 --duration-s 16080
 
 YAML accepts ObservingPatch arguments. Use module: IM1 for one Prime-Cam bay
@@ -39,23 +39,11 @@ import os
 from pathlib import Path
 from tempfile import gettempdir
 
-# Configure serial execution before NumPy / TOAST / FYST imports.
-os.environ["MPI_DISABLE"] = "1"
-os.environ["OMP_NUM_THREADS"] = "1"
-os.environ["OPENBLAS_NUM_THREADS"] = "1"
-
-from fyst_to_toast.generate import (
-    OUTPUT_NAMES,
-    default_overhead,
-    generate_trajectory,
-    make_observing_patch,
-    resolve_module,
-    science_only_overhead,
-)
+from ._common import checkout_root, configure_serial
 
 
-REPO = Path(__file__).resolve().parents[1]
-PATCH_DIR = REPO / "examples/patches"
+REPO = checkout_root()
+PATCH_DIR = REPO / "examples/patches" if REPO else None
 DEFAULT_DURATION_S = 10800
 DEFAULT_START = {
     "ces": "2026-08-02T01:25:00",
@@ -68,6 +56,7 @@ DEFAULT_START = {
 def _load_patch_with_module(path):
     """Read the patch and its optional PrimeCam module label together."""
     import yaml
+    from fyst_to_toast.generate import make_observing_patch, resolve_module
 
     path = Path(path).expanduser()
     try:
@@ -89,20 +78,27 @@ def load_patch(path):
     return patch
 
 
-def example_patch(case):
-    """Read one of the quick-start YAML templates."""
+def _example_path(case):
     if case not in DEFAULT_START:
         raise ValueError(f"Unknown case: {case}")
-    return load_patch(PATCH_DIR / f"{case}.yaml")
+    if PATCH_DIR is None:
+        raise ValueError("Case shortcuts require a source checkout. Use --patch-file PATH and --start UTC.")
+    return PATCH_DIR / f"{case}.yaml"
+
+
+def example_patch(case):
+    """Read one of the quick-start YAML templates."""
+    return load_patch(_example_path(case))
 
 
 def main():
+    configure_serial()
     parser = argparse.ArgumentParser(
-        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter,
+        prog="patch-to-ecsv", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     parser.add_argument(
         "case", nargs="?", choices=["ces", "daisy", "pong"],
-        help="Shortcut for examples/patches/<case>.yaml; use this or --patch-file",
+        help="Source checkout shortcut for examples/patches/<case>.yaml",
     )
     parser.add_argument("--patch-file", type=Path, help="YAML ObservingPatch; requires --start")
     parser.add_argument(
@@ -124,13 +120,13 @@ def main():
     )
     parser.add_argument(
         "--output-dir", type=Path,
-        help="Default: output/generated/<case or YAML stem>/ in this repository"
+        help="Default: output/generated/<case or YAML stem>/ under the checkout or current directory"
     )
     parser.add_argument(
         "--iers-file", type=Path, help="Offline IERS-A table; defaults to Astropy bundled data"
     )
     parser.add_argument(
-        "--overwrite", action="store_true", help="Allow replacing this script's four output files"
+        "--overwrite", action="store_true", help="Allow replacing this command's four output files"
     )
     args = parser.parse_args()
     if (args.case is None) == (args.patch_file is None):
@@ -141,19 +137,24 @@ def main():
         parser.error("duration-s must be finite and positive")
     if args.sample_rate is not None and (not math.isfinite(args.sample_rate) or args.sample_rate <= 0):
         parser.error("--sample-rate must be finite and positive")
-    patch_path = (
-        args.patch_file.expanduser().resolve()
-        if args.patch_file is not None
-        else PATCH_DIR / f"{args.case}.yaml"
-    )
     try:
+        patch_path = (
+            args.patch_file.expanduser().resolve()
+            if args.patch_file is not None
+            else _example_path(args.case)
+        )
         patch, label = _load_patch_with_module(patch_path)
     except ValueError as error:
         parser.error(str(error))
+
+    from fyst_to_toast.generate import (
+        OUTPUT_NAMES, default_overhead, generate_trajectory, science_only_overhead,
+    )
+
     folder = (
         args.output_dir.expanduser().resolve()
         if args.output_dir
-        else REPO / "output/generated" / (args.case or patch_path.stem)
+        else (REPO or Path.cwd()) / "output/generated" / (args.case or patch_path.stem)
     )
     outputs = [folder / name for name in OUTPUT_NAMES]
     if not args.overwrite and any(path.exists() for path in outputs):

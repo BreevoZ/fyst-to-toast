@@ -22,20 +22,26 @@ python -m pip install "fyst-trajectories @ git+https://github.com/ccatobs/fyst-t
 export MPI_DISABLE=1 OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1  # before importing NumPy/TOAST
 ```
 
-FYST is needed only to generate trajectories; reading H5 files and running SimFYST do not need it.
+The `fyst` extra includes FYST and PyYAML for trajectory generation. Reading H5 files
+and running SimFYST do not require FYST. Refresh an existing editable install with
+the first command above to register the CLI commands in the active environment.
 
 ## Quick start
 
 ```bash
 export RUN_DIR=output/quickstart
-python scripts/patch_to_ecsv.py ces --output-dir "$RUN_DIR"           # or daisy, pong
-python scripts/save_trajectory_h5.py "$RUN_DIR/fyst_trajectory.ecsv"  # writes $RUN_DIR/hdf5/
+patch-to-ecsv ces --output-dir "$RUN_DIR"           # or daisy, pong
+save-trajectory-h5 "$RUN_DIR/fyst_trajectory.ecsv"  # writes $RUN_DIR/hdf5/
 ```
 
-| Script | Use it to |
-|---|---|
-| `patch_to_ecsv.py` | Let FYST schedule a patch (crossing CES, fixed-window CES, Pong, Daisy), with optional calibrations and Prime-Cam module |
-| `window_ces_to_ecsv.py` | Replay one observing-plan row (azimuth window, elevation, start, duration) at its own start time |
+| Command | Equivalent module invocation | Purpose |
+|---|---|---|
+| `patch-to-ecsv` | `python -m fyst_to_toast.cli.patch_to_ecsv` | Schedule CES, Pong or Daisy with optional calibrations and Prime-Cam offsets |
+| `window-ces-to-ecsv` | `python -m fyst_to_toast.cli.window_ces_to_ecsv` | Replay one observing-plan row at its own start time |
+| `save-trajectory-h5` | `python -m fyst_to_toast.cli.save_trajectory_h5` | Write one TOAST H5 file per trajectory block |
+
+The `ces`, `daisy` and `pong` shortcuts use templates in the source checkout.
+With a wheel, use `patch-to-ecsv --patch-file PATH --start UTC`.
 
 ## Documentation
 

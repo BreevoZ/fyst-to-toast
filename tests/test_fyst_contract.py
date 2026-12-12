@@ -7,9 +7,6 @@ os.environ["MPI_DISABLE"] = "1"
 os.environ["OMP_NUM_THREADS"] = "1"
 os.environ["OPENBLAS_NUM_THREADS"] = "1"
 
-import runpy
-from pathlib import Path
-
 import pytest
 from astropy.utils import iers
 
@@ -21,8 +18,6 @@ pytest.importorskip(
     reason="FYST contract tests require the optional fyst extra (unavailable or blocked)",
     exc_type=ImportError,
 )
-
-REPO = Path(__file__).resolve().parents[1]
 
 
 @pytest.mark.parametrize(
@@ -51,6 +46,7 @@ def test_writer_schedule_contract(case, tmp_path, quickstart):
     from astropy.time import Time
     from fyst_trajectories.overhead import read_timeline
 
+    from fyst_to_toast.cli.save_trajectory_h5 import read_site_metadata
     from fyst_to_toast.generate import (
         generate_observing_timeline,
         write_timeline_ecsv,
@@ -61,9 +57,6 @@ def test_writer_schedule_contract(case, tmp_path, quickstart):
     timeline = generate_observing_timeline(patch, start, 1800)
     write_timeline_ecsv(timeline, tmp_path)
     schedule = tmp_path / "full_timeline.ecsv"
-    read_site_metadata = runpy.run_path(str(REPO / "scripts/save_trajectory_h5.py"))[
-        "read_site_metadata"
-    ]
     native = read_timeline(schedule).site
     assert read_site_metadata(schedule) == (
         native.name,

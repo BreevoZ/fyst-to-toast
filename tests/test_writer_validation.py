@@ -21,6 +21,7 @@ from astropy.utils import iers
 from toast import qarray as qa
 
 from fyst_to_toast import trajectory_h5 as schema
+from fyst_to_toast.cli import save_trajectory_h5
 
 ROOT = Path(__file__).resolve().parents[1]
 ERRORS = {
@@ -92,7 +93,13 @@ def input_table(tmp_path, damage=None, *, second_block=False, legacy=False):
     return samples, source
 
 
-def cli(monkeypatch, path, *args):
+def run_writer(monkeypatch, *args):
+    monkeypatch.setattr(sys, "argv", ["save-trajectory-h5", *map(str, args)])
+    save_trajectory_h5.main()
+
+
+def run_checker(monkeypatch, *args):
+    path = "tools/check_writer_roundtrip.py"
     monkeypatch.setattr(sys, "argv", [path, *map(str, args)])
     runpy.run_path(str(ROOT / path), run_name="__main__")
 
@@ -103,7 +110,7 @@ def test_writer_rejects_unloadable_input_before_any_output(tmp_path, monkeypatch
                                                         damage, second_block):
     _, source = input_table(tmp_path, damage, second_block=second_block)
     with pytest.raises(SystemExit) as error:
-        cli(monkeypatch, "scripts/save_trajectory_h5.py", source)
+        run_writer(monkeypatch, source)
     assert error.value.code == 2
     assert ERRORS[damage] in capsys.readouterr().err
     assert not (tmp_path / "hdf5").exists()
@@ -113,7 +120,7 @@ def test_writer_rejects_unloadable_input_before_any_output(tmp_path, monkeypatch
 def test_writer_rejects_nonfinite_native_columns(tmp_path, monkeypatch, capsys, column):
     _, source = input_table(tmp_path, f"nonfinite:{column}", second_block=True)
     with pytest.raises(SystemExit) as error:
-        cli(monkeypatch, "scripts/save_trajectory_h5.py", source)
+        run_writer(monkeypatch, source)
     assert error.value.code == 2
     assert "finite" in capsys.readouterr().err
     assert not (tmp_path / "hdf5").exists()
@@ -133,7 +140,7 @@ def test_checker_rejects_files_outside_reader_contract(tmp_path, monkeypatch, da
     )
     (folder / "files.json").write_text(json.dumps(names))
     with pytest.raises(ValueError, match=ERRORS[damage]):
-        cli(monkeypatch, "tools/check_writer_roundtrip.py", source, folder)
+        run_checker(monkeypatch, source, folder)
 
 
 @pytest.mark.parametrize("legacy", [False, True])
@@ -141,7 +148,7 @@ def test_checker_rejects_files_outside_reader_contract(tmp_path, monkeypatch, da
 def test_checker_full_orientation(tmp_path, monkeypatch, capsys, legacy, quaternion_change):
     _, source = input_table(tmp_path, legacy=legacy)
     options = ["--roll-deg", "-50"] if legacy else []
-    cli(monkeypatch, "scripts/save_trajectory_h5.py", source, *options)
+    run_writer(monkeypatch, source, *options)
     folder = tmp_path / "hdf5"
     names = json.loads((folder / "files.json").read_text())
     assert len(names) == 1
@@ -164,7 +171,7 @@ def test_checker_full_orientation(tmp_path, monkeypatch, capsys, legacy, quatern
     capsys.readouterr()
     if quaternion_change == "drop_roll":
         with pytest.raises(AssertionError, match="quaternion orientation"):
-            cli(monkeypatch, "tools/check_writer_roundtrip.py", source, folder)
+            run_checker(monkeypatch, source, folder)
     else:
-        cli(monkeypatch, "tools/check_writer_roundtrip.py", source, folder)
+        run_checker(monkeypatch, source, folder)
         assert '"status": "passed"' in capsys.readouterr().out

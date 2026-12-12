@@ -14,7 +14,6 @@ os.environ["MPLBACKEND"] = "Agg"
 
 import argparse
 from contextlib import redirect_stderr, redirect_stdout
-import importlib.util
 import json
 import math
 from pathlib import Path
@@ -23,12 +22,9 @@ import subprocess
 import sys
 import time
 
+from fyst_to_toast.cli import patch_to_ecsv as quickstart
+
 REPO = Path(__file__).resolve().parents[1]
-spec = importlib.util.spec_from_file_location(
-    "patch_to_ecsv", REPO / "scripts/patch_to_ecsv.py"
-)
-quickstart = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(quickstart)
 DEFAULT_DURATION_S = 6000.0
 
 
@@ -414,7 +410,7 @@ def run(args):
     record(generation / "report.json", "Steps 1–2 / generate_trajectory")
 
     step(3, "Adapter writer → native TOAST SaveHDF5", f"{source} → {writer_dir}/*.h5", "One file per native block, 5 illustrative detectors")
-    command = [sys.executable, str(REPO / "scripts/save_trajectory_h5.py"), str(source),
+    command = [sys.executable, "-m", "fyst_to_toast.cli.save_trajectory_h5", str(source),
                "--output-dir", str(writer_dir), "--iers-file", str(iers.IERS_A_FILE)]
     if args.overwrite:
         command.append("--overwrite")
