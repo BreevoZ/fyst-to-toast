@@ -96,7 +96,7 @@ def assert_original_arrays_and_metadata(path):
     block = _load_trajectory_block(path)
     with h5py.File(path, "r") as saved:
         assert set(block.arrays) == set(schema._TRAJECTORY_ARRAY_FIELDS)
-        # The committed fixtures keep pre-C7 dataset names and hashes.
+        # The committed fixtures keep pre-0.5.0 dataset names and hashes.
         stored = {schema._LEGACY_NAMES.get(key, key): key for key in saved["shared"]}
         assert len(schema._TRAJECTORY_FIELDS) == 12
         for key in schema._TRAJECTORY_FIELDS:

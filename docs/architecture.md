@@ -192,7 +192,7 @@ and broadcast by the loader; source metadata is preserved.
 ## Validation
 
 The ECSV reader and H5 loader use one alias table in `trajectory_h5.py` for
-files from 0.4 and earlier or pre-C7 builds. They reject simultaneous old and
+files written before 0.5.0. They reject simultaneous old and
 new names for the same field. The loader checks source hashes under the original
 dataset names. Writers and SimFYST expose only current names. Per-block metadata
 keys such as `start_s` and all report keys retain their original spelling.

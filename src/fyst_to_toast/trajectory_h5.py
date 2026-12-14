@@ -150,7 +150,7 @@ SHARED_UNITS = {
     "velocity": "km/s",
 }
 
-# Read-only aliases for fyst-to-toast <= 0.4 / pre-C7 files. Drop in a later release.
+# Read-only aliases for files written before fyst-to-toast 0.5.0. Drop in a later release.
 _LEGACY_NAMES = {
     "time_s": ECSV_TIME,
     "block_time_s": ECSV_BLOCK_TIME,

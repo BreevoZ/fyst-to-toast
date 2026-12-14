@@ -138,7 +138,7 @@ def test_geometry_and_caller_instrument(source, data, monkeypatch, n_pix, roll):
     assert obs.telescope.name == "caller-telescope"
     assert obs.local_detectors == [f"caller-{i}" for i in range(2 * n_pix)]
     assert obs.local_detectors == telescope.focalplane.detectors
-    # Committed pre-C7 H5 files have no unit attributes. SimFYST still labels every field.
+    # Committed H5 files from before 0.5.0 have no unit attributes. SimFYST still labels every field.
     units = obs["shared_units"]
     assert set(units) == set(obs.shared)
     assert units == schema.SHARED_UNITS
