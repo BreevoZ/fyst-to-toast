@@ -55,9 +55,9 @@ def main():
     from toast.observation import default_values as defaults
 
     from fyst_to_toast.fyst_flags import SCAN_FLAG_SCIENCE, SCAN_FLAG_TURNAROUND
-    from fyst_to_toast.trajectory_h5 import _load_trajectory_block
+    from fyst_to_toast import trajectory_h5 as schema
 
-    samples = QTable.read(source)
+    samples = schema.normalize_ecsv_columns(QTable.read(source))
     blocks = samples.meta["blocks"]
     case = samples.meta["case"]
     require(bool(blocks) and len(samples) > 0, "Input must contain nonempty blocks / samples")
@@ -77,7 +77,7 @@ def main():
     # LoadHDF5(detdata=[]) skips detector data; also check that the files contain none.
     for path in paths:
         # A successful round trip must also satisfy the actual SimFYST reader.
-        _load_trajectory_block(path)
+        schema._load_trajectory_block(path)
         with h5py.File(path, "r") as saved:
             require(len(saved["detdata"]) == 0, f"{path.name}: File must not contain detdata")
 
@@ -117,10 +117,14 @@ def main():
 
             arrays = {key: np.asarray(obs.shared[key].data) for key in obs.shared}
             recorded = json.loads(obs["shared_array_sha256"])
-            # Current writers save per-sample boresight_roll (18 fields); older files omit it (17).
-            has_roll = "boresight_roll" in arrays
+            # Hashes use on-disk names. Older files can omit the per-sample roll.
+            source_names = schema.shared_source_names(arrays)
+            has_roll = schema.H5_BORESIGHT_ROLL in arrays
+            fields = set(schema.SHARED_UNITS)
+            if not has_roll:
+                fields.remove(schema.H5_BORESIGHT_ROLL)
             require(
-                len(arrays) == (18 if has_roll else 17) and set(arrays) == set(recorded),
+                set(source_names) == fields and set(arrays) == set(recorded),
                 f"{name}: Shared field mismatch",
             )
             for key, values in arrays.items():
@@ -130,33 +134,24 @@ def main():
                 require(actual == recorded[key], f"{name}/{key}: Hash changed after saving")
                 require(np.isfinite(values).all(), f"{name}/{key}: Contains nonfinite values")
 
-            # Compare directly with the original ECSV in addition to the writer's saved hashes.
+            # Compare directly with the ECSV using current names after checking hashes.
+            arrays = {key: arrays[stored] for key, stored in source_names.items()}
             expected_arrays = {
-                "times": part["timestamp_unix_s"].to_value(u.s),
-                "azimuth": part["az_deg"].to_value(u.rad),
-                "elevation": part["el_deg"].to_value(u.rad),
-                "fyst_time_s": part["time_s"].to_value(u.s),
-                "fyst_block_time_s": part["block_time_s"].to_value(u.s),
-                "fyst_az_deg": part["az_deg"].to_value(u.deg),
-                "fyst_el_deg": part["el_deg"].to_value(u.deg),
-                "fyst_az_velocity_deg_s": part["az_velocity"].to_value(u.deg / u.s),
-                "fyst_el_velocity_deg_s": part["el_velocity"].to_value(u.deg / u.s),
-                "fyst_scan_flag": np.asarray(part["scan_flag"]),
-                "scan_index": np.asarray(part["scan_index"]),
-                "subscan_index": np.asarray(part["subscan_index"]),
+                key: np.asarray(part[column]) if unit == "1" else part[column].to_value(u.Unit(unit))
+                for key, (column, unit) in schema.TRAJECTORY_INPUTS.items()
             }
             for key, expected in expected_arrays.items():
                 np.testing.assert_array_equal(
                     arrays[key], expected, err_msg=f"{name}/{key}"
                 )
             # Derive geometry from input roll, including legacy scalar-only H5.
-            if "boresight_roll_deg" in part.colnames:
-                expected_roll = part["boresight_roll_deg"].to_value(u.rad)
+            if schema.ECSV_BORESIGHT_ROLL in part.colnames:
+                expected_roll = part[schema.ECSV_BORESIGHT_ROLL].to_value(u.rad)
             else:
                 expected_roll = np.full(len(part), np.radians(info["roll_deg"]))
             if has_roll:
                 np.testing.assert_array_equal(
-                    arrays["boresight_roll"], expected_roll, err_msg=f"{name}/boresight_roll"
+                    arrays[schema.H5_BORESIGHT_ROLL], expected_roll, err_msg=f"{name}/boresight_roll"
                 )
             require(np.all(np.diff(arrays["times"]) > 0), f"{name}: Times are not strictly increasing")
             np.testing.assert_array_equal(arrays["scan_index"], block["scan_index"])
@@ -165,7 +160,7 @@ def main():
             )
 
             # Check each FYST enum category separately; TOAST uses bitmasks, not raw enums.
-            raw = np.asarray(part["scan_flag"])
+            raw = np.asarray(part[schema.ECSV_SCAN_FLAG])
             science = raw == SCAN_FLAG_SCIENCE
             turnaround = raw == SCAN_FLAG_TURNAROUND
             for mask, value in (
@@ -185,8 +180,8 @@ def main():
                 )
             expected_bore = qa.mult(
                 qa.from_lonlat_angles(
-                    -part["az_deg"].to_value(u.rad),
-                    part["el_deg"].to_value(u.rad),
+                    -part[schema.ECSV_AZ].to_value(u.rad),
+                    part[schema.ECSV_EL].to_value(u.rad),
                     np.zeros(len(part)),
                 ),
                 qa.rotation(np.array([0.0, 0.0, 1.0]), expected_roll),
@@ -201,9 +196,9 @@ def main():
             )
             lon, lat, _ = qa.to_lonlat_angles(arrays["boresight_azel"])
             az_error = (
-                np.degrees(-lon) - part["az_deg"].to_value(u.deg) + 180
+                np.degrees(-lon) - part[schema.ECSV_AZ].to_value(u.deg) + 180
             ) % 360 - 180
-            el_error = np.degrees(lat) - part["el_deg"].to_value(u.deg)
+            el_error = np.degrees(lat) - part[schema.ECSV_EL].to_value(u.deg)
             max_bore_error = float(
                 max(np.max(np.abs(az_error)), np.max(np.abs(el_error)))
             )

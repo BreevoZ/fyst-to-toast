@@ -141,13 +141,15 @@ def main():
     from astropy.utils import iers
 
     from fyst_to_toast.trajectory_h5 import (
-        ECSV_BORESIGHT_ROLL_DEG,
+        ECSV_BORESIGHT_ROLL,
+        ECSV_UNIX_TIME,
         ROLL_CONVENTION,
         ROLL_CONVENTION_KEY,
         ROLL_SOURCE_KEY,
         _roll_from_ecsv,
         _trajectory_arrays_from_ecsv,
         _validate_trajectory_arrays,
+        normalize_ecsv_columns,
         write_trajectory_blocks,
     )
 
@@ -161,8 +163,8 @@ def main():
 
     if not np.isfinite(args.roll_deg):
         parser.error("roll must be finite")
-    samples = QTable.read(source)
     try:
+        samples = normalize_ecsv_columns(QTable.read(source))
         _, roll_source = _roll_from_ecsv(samples, args.roll_deg)
     except ValueError as error:
         parser.error(str(error))
@@ -202,7 +204,7 @@ def main():
             _validate_trajectory_arrays(_trajectory_arrays_from_ecsv(part), block)
         except (KeyError, TypeError, ValueError) as error:
             parser.error(f"Block {block['scan_index']}/{block['subscan_index']}: {error}")
-    if not np.all(np.diff(samples["timestamp_unix_s"].to_value(u.s)) > 0):
+    if not np.all(np.diff(samples[ECSV_UNIX_TIME].to_value(u.s)) > 0):
         parser.error("timestamps must be strictly increasing")
 
     folder = (
@@ -251,7 +253,7 @@ def main():
         "source_sha256": source_hash,
         "schedule_sha256": schedule_hash,
         "roll_deg": (
-            args.roll_deg if ECSV_BORESIGHT_ROLL_DEG not in samples.colnames else None
+            args.roll_deg if ECSV_BORESIGHT_ROLL not in samples.colnames else None
         ),
         ROLL_SOURCE_KEY: roll_source,
         ROLL_CONVENTION_KEY: ROLL_CONVENTION,

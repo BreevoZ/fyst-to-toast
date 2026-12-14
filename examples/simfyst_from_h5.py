@@ -25,30 +25,12 @@ from toast.ops import SaveHDF5
 
 from fyst_to_toast.sim_fyst import SimFYST
 from fyst_to_toast.trajectory_h5 import (
-    H5_BORESIGHT_ROLL,
+    SHARED_UNITS_KEY,
+    write_shared_units,
     ROLL_CONVENTION_KEY,
     ROLL_SOURCE_KEY,
     _load_trajectory_block,
 )
-
-
-def field_unit(key):
-    """Shared arrays have no unit attribute; show contract units here. detdata carries units."""
-    if key == "times" or key.endswith("_time_s"):
-        return "s"
-    if key in ("azimuth", "elevation"):
-        return "rad"
-    if key.endswith("_deg_s"):
-        return "deg/s"
-    if key.endswith("_deg"):
-        return "deg"
-    if key == "position":
-        return "km"
-    if key == "velocity":
-        return "km/s"
-    if key == "flags":
-        return "1 (bitmask)"
-    return "1 (quaternion)" if key.startswith("boresight_") else "1 (enum/index)"
 
 
 def main():
@@ -94,12 +76,13 @@ def main():
             print(
                 f"Detectors ({len(obs.local_detectors)}): {', '.join(obs.local_detectors)}"
             )
-            print("Shared fields (contract units):")
+            units = obs[SHARED_UNITS_KEY]
+            print("Shared fields and units")
             for key in obs.shared:
                 array = obs.shared[key].data
                 print(
                     f"  {key:<25} {array.dtype!s:<8} {array.shape!s:<12} "
-                    f"{'rad' if key == H5_BORESIGHT_ROLL else field_unit(key)}"
+                    f"{units[key]}"
                 )
             for key in obs.detdata:
                 array = obs.detdata[key]
@@ -123,6 +106,7 @@ def main():
             SaveHDF5(volume=str(folder), volume_index=None, force_serial=True).apply(
                 data
             )
+            write_shared_units(folder / f"{obs.name}.h5", units)
             print(f"Saved: {folder / (obs.name + '.h5')}")
         finally:
             data.clear()

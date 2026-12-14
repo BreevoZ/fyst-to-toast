@@ -73,15 +73,15 @@ def test_orion_shortcuts_within_mount_limits(quickstart, tmp_path, monkeypatch, 
     generation = samples.meta["generation"]
     assert generation["start_utc"] == "2027-04-28T15:58:00.000"
     assert generation["duration_s"] == 5400
-    assert samples["el_deg"].value.max() < 60
+    assert samples["el"].value.max() < 60
     assert [b["samples"] for b in samples.meta["blocks"]] == counts
     for block in samples.meta["blocks"]:
         # Differentiate inside each native block, never across the gap.
         part = samples[block["first"]:block["last"]]
-        times = part["block_time_s"].value
+        times = part["block_time"].value
         for axis, speed, accel in [("az", 3, 1.5), ("el", 1, 0.75)]:
             velocity = part[f"{axis}_velocity"].value
-            np.testing.assert_allclose(velocity, np.gradient(part[f"{axis}_deg"].value, times),
+            np.testing.assert_allclose(velocity, np.gradient(part[axis].value, times),
                                        rtol=0, atol=1e-10)
             assert np.max(np.abs(velocity)) <= speed
             assert np.max(np.abs(np.gradient(velocity, times))) <= accel
@@ -216,7 +216,7 @@ def test_cli_patch_module(quickstart, tmp_path, monkeypatch, case):
             assert "detector_elevation" not in block.metadata
     if case == "ces":
         samples = QTable.read(folder / "fyst_trajectory.ecsv")
-        assert (samples["el_deg"].value == schedule.science_blocks[0].elevation).all()
+        assert (samples["el"].value == schedule.science_blocks[0].elevation).all()
 
 
 def test_cli_patch_midpoint(quickstart, tmp_path, monkeypatch):

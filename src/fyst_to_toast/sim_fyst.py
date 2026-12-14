@@ -39,9 +39,12 @@ from .fyst_flags import (
 )
 from .trajectory_h5 import (
     H5_BORESIGHT_ROLL,
+    H5_FYST_SCAN_FLAG,
     ROLL_CONVENTION_KEY,
     ROLL_SOURCE_KEY,
     ROLL_SOURCE_OVERRIDE,
+    SHARED_UNITS,
+    SHARED_UNITS_KEY,
     _TRAJECTORY_ARRAY_FIELDS,
     _TRAJECTORY_FIELDS,
     _TRAJECTORY_INFO_KEY,
@@ -137,6 +140,7 @@ class SimFYST(Operator):
     Supply trajectory_file or trajectory_files and the caller's Telescope.
     Preserve native samples and block boundaries, recompute geometry, and derive
     motion flags and intervals. Only serial execution is supported.
+    Observation metadata shared_units maps shared output names to unit strings.
     Schedule-driven CES simulation belongs to TOAST's native SimGround.
     FYST flags define scanning, turnaround and fyst_invalid intervals. Throws run
     between turnaround time midpoints, cut by block edges and invalid samples.
@@ -659,17 +663,15 @@ class SimFYST(Operator):
             values = {**block.arrays, **geometry}
             arrays = dict(block.arrays)
             arrays[H5_BORESIGHT_ROLL] = roll_rad
-            arrays.update(
-                {
-                    output: values[key]
-                    for key, output in self._trajectory_shared_names().items()
-                }
-            )
+            units = {key: SHARED_UNITS[key] for key in arrays}
+            for key, output in self._trajectory_shared_names().items():
+                arrays[output] = values[key]
+                units[output] = SHARED_UNITS[key]
             for key, array in arrays.items():
                 ob.shared.create_column(key, shape=array.shape, dtype=array.dtype)
                 ob.shared[key].set(array, offset=(0,) * array.ndim, fromrank=0)
 
-            raw = block.arrays["fyst_scan_flag"]
+            raw = block.arrays[H5_FYST_SCAN_FLAG]
             classes = {
                 "science": (raw == SCAN_FLAG_SCIENCE, self.scanning_interval),
                 "turnaround": (raw == SCAN_FLAG_TURNAROUND, self.turnaround_interval),
@@ -688,6 +690,8 @@ class SimFYST(Operator):
                 self.shared_flags, shape=flags.shape, dtype=flags.dtype
             )
             ob.shared[self.shared_flags].set(flags, offset=(0,), fromrank=0)
+            units[self.shared_flags] = SHARED_UNITS["flags"]
+            ob[SHARED_UNITS_KEY] = units
             # Integer spans avoid the TOAST 3.0.5 interval set-operation endpoint bugs.
             for mask, key in classes.values():
                 ob.intervals[key] = IntervalList(

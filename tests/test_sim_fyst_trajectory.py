@@ -58,7 +58,8 @@ def source(request, monkeypatch):
     monkeypatch.setattr(socket, "create_connection", no_network)
     with h5py.File(path, "r") as saved:
         # This oracle never uses the adapter loader to obtain expected arrays/site.
-        arrays = {key: saved[f"shared/{key}"][()] for key in _TRAJECTORY_FIELDS}
+        stored = {schema._LEGACY_NAMES.get(key, key): key for key in saved["shared"]}
+        arrays = {key: saved["shared"][stored[key]][()] for key in _TRAJECTORY_FIELDS}
         metadata = dict(saved["metadata/other"].attrs)
         site = dict(saved["instrument"].attrs)
         name = saved.attrs["observation_name"]
@@ -137,6 +138,17 @@ def test_geometry_and_caller_instrument(source, data, monkeypatch, n_pix, roll):
     assert obs.telescope.name == "caller-telescope"
     assert obs.local_detectors == [f"caller-{i}" for i in range(2 * n_pix)]
     assert obs.local_detectors == telescope.focalplane.detectors
+    # Committed pre-C7 H5 files have no unit attributes. SimFYST still labels every field.
+    units = obs["shared_units"]
+    assert set(units) == set(obs.shared)
+    assert units == schema.SHARED_UNITS
+    assert set(obs.shared).isdisjoint(schema._LEGACY_NAMES)
+    assert units["times"] == units["fyst_time"] == units["fyst_block_time"] == "s"
+    assert units["fyst_az"] == units["fyst_el"] == "deg"
+    assert units["azimuth"] == units["elevation"] == units["boresight_roll"] == "rad"
+    assert units["fyst_az_velocity"] == units["fyst_el_velocity"] == "deg/s"
+    assert units["position"] == "km" and units["velocity"] == "km/s"
+    assert units["flags"] == units["fyst_scan_flag"] == units["boresight_azel"] == "1"
     for key in detector_table.colnames:
         np.testing.assert_array_equal(
             telescope.focalplane.detector_data[key], detector_table[key]
@@ -272,7 +284,7 @@ def test_removed_settings_rejected_at_construction(source, data, key, value):
 
 
 UNSUPPORTED = [
-    ("times", "fyst_time_s"),
+    ("times", "fyst_time"),
     ("times", schema.H5_BORESIGHT_ROLL),
     ("position", "azimuth"),
     ("velocity", "position"),
@@ -492,6 +504,7 @@ def test_optional_detdata_aliases_and_site_tolerance(source, data, det_data, det
         boresight_radec="equatorial",
         position="pos",
         velocity="vel",
+        shared_flags="quality_flags",
     )
     op.apply(data)
     obs = data.obs[0]
@@ -501,7 +514,12 @@ def test_optional_detdata_aliases_and_site_tolerance(source, data, det_data, det
         assert obs.detdata[det_data].units == u.mK
         assert np.count_nonzero(obs.detdata[det_data].data) == 0
     assert set(op.provides()["shared"]) == set(obs.shared)
+    units = obs["shared_units"]
+    assert set(units) == set(obs.shared)
+    assert units["quality_flags"] == units["horizontal"] == units["equatorial"] == "1"
+    assert units["pos"] == "km" and units["vel"] == "km/s"
     for alias, native in (("clock", "times"), ("az", "azimuth"), ("el", "elevation")):
+        assert units[alias] == units[native]
         assert obs.shared[alias].data.tobytes() == source.arrays[native].tobytes()
         assert obs.shared[native].data.tobytes() == source.arrays[native].tobytes()
 
@@ -944,6 +962,6 @@ def test_generated_schedule_multiple_blocks(data, tmp_path, quickstart):
     for index, (obs, block) in enumerate(zip(data.obs, samples.meta["blocks"], strict=True)):
         assert obs.n_local_samples == block["samples"]
         part = samples[block["first"]:block["last"]]
-        np.testing.assert_array_equal(obs.shared["times"].data, part["timestamp_unix_s"].value)
-        np.testing.assert_array_equal(obs.shared["boresight_roll"].data, part["boresight_roll_deg"].to_value(u.rad))
+        np.testing.assert_array_equal(obs.shared["times"].data, part["unix_time"].value)
+        np.testing.assert_array_equal(obs.shared["boresight_roll"].data, part["boresight_roll"].to_value(u.rad))
         assert json.loads(obs["simfyst_info"])["trajectory_input_index"] == index

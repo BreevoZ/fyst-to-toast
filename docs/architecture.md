@@ -94,16 +94,19 @@ older bundled predictions, recording `iers_auto_max_age: null` in the report.
 They retain `iers_degraded_accuracy="error"` and accept an offline `--iers-file`;
 the library leaves IERS configuration to its caller.
 
-| ECSV columns | Units and meaning |
-|---|---|
-| `timestamp_unix_s` | Absolute UTC Unix seconds |
-| `time_s` | Seconds since timeline start |
-| `block_time_s` | Original trajectory-relative seconds |
-| `az_deg`, `el_deg` | Mount AltAz degrees |
-| `az_velocity`, `el_velocity` | Degrees per second |
-| `scan_flag` | Original FYST enum |
-| `scan_index`, `subscan_index` | Original integer IDs |
-| `boresight_roll_deg` | Per-sample float64 roll in degrees |
+The generator sets each column's Astropy `info.description` from
+`trajectory_h5.ECSV_DESCRIPTIONS` and retains the native units.
+
+| ECSV columns | Unit | Meaning |
+|---|---|---|
+| `time` | s | Elapsed time since timeline start, including overhead and gaps |
+| `block_time` | s | Original FYST block-relative time |
+| `unix_time` | s | Absolute UTC Unix time |
+| `az`, `el` | deg | Mount azimuth and elevation |
+| `az_velocity`, `el_velocity` | deg/s | Signed coordinate rates |
+| `scan_flag` | none | Original FYST enum |
+| `scan_index`, `subscan_index` | none | Original integer IDs |
+| `boresight_roll` | deg | Per-sample float64 TOAST roll |
 
 Metadata records `case`, `coordinate_frame`, `start_utc`, `generator`,
 `source_schedule_sha256`, `time_note`, `blocks`, `roll_source`,
@@ -157,21 +160,23 @@ it prints a single summary and keeps TOAST warnings visible. With `--debug` it a
 writes `writer_report.json` and shows detailed progress. The writer checks for
 an existing report in either mode and removes it on `--overwrite`.
 
-Default writer output contains 18 shared arrays:
+After `SaveHDF5` closes each file, the writer sets the `units` attribute on
+all 18 datasets in `/shared` from `trajectory_h5.SHARED_UNITS`. The string
+`"1"` denotes dimensionless values.
 
-| Arrays | Meaning / units |
-|---|---|
-| `times`, `azimuth`, `elevation` | Unix seconds; radians; radians |
-| `fyst_time_s`, `fyst_block_time_s` | Preserved relative seconds |
-| `fyst_az_deg`, `fyst_el_deg` | Original degree arrays |
-| `fyst_az_velocity_deg_s`, `fyst_el_velocity_deg_s` | Original degrees per second |
-| `fyst_scan_flag`, `scan_index`, `subscan_index` | Raw enum and IDs |
-| `boresight_roll` | Float64 radians, shape `(N,)` |
-| `flags` | Derived uint8 TOAST bitmask |
-| `boresight_azel`, `boresight_radec` | Quaternions, shape `(N, 4)` |
-| `position`, `velocity` | TOAST site motion in km and km/s |
+| Shared arrays | `units` | Meaning |
+|---|---|---|
+| `times` | s | UTC Unix time |
+| `azimuth`, `elevation` | rad | TOAST mount angles |
+| `fyst_time`, `fyst_block_time` | s | Preserved timeline and block clocks |
+| `fyst_az`, `fyst_el` | deg | Original FYST angles |
+| `fyst_az_velocity`, `fyst_el_velocity` | deg/s | Original FYST rates |
+| `fyst_scan_flag`, `scan_index`, `subscan_index` | 1 | Raw enum and IDs |
+| `boresight_roll` | rad | Float64 roll, shape `(N,)` |
+| `flags` | 1 | Derived uint8 TOAST bitmask |
+| `boresight_azel`, `boresight_radec` | 1 | Quaternions, shape `(N, 4)` |
+| `position`, `velocity` | km, km/s | TOAST site motion |
 
-Shared datasets do not carry unit attributes; units are part of this contract.
 JSON `trajectory_info` records the input hash, case, start time, block, roll
 source/convention, sample rate, and adapter policies.
 Each block also carries `trajectory_info.generation` if the input ECSV has it.
@@ -185,6 +190,12 @@ Legacy H5 without `boresight_roll` uses `trajectory_info.roll_deg`, converted to
 and broadcast by the loader; source metadata is preserved.
 
 ## Validation
+
+The ECSV reader and H5 loader use one alias table in `trajectory_h5.py` for
+files from 0.4 and earlier or pre-C7 builds. They reject simultaneous old and
+new names for the same field. The loader checks source hashes under the original
+dataset names. Writers and SimFYST expose only current names. Per-block metadata
+keys such as `start_s` and all report keys retain their original spelling.
 
 The loader uses native `LoadHDF5(detdata=[], force_serial=True)`, requiring one
 Observation with at least two samples. It checks required arrays for finite,
@@ -234,6 +245,9 @@ with no MPI communicator and world/group sizes of one.
 
 SimFYST preserves input arrays, recomputes geometry, and derives shared flags
 and intervals. It initializes detector signal/flags for the caller's detectors.
+TOAST shared arrays have no unit property. `obs["shared_units"]` maps the actual
+shared output names to the unit strings above, including custom names and
+observations loaded from older H5 files without unit attributes.
 `trajectory_boresight_angle=None` uses input roll; a finite scalar angular Quantity
 overrides it for all samples and records that choice.
 `trajectory_info` and `source_shared_array_sha256` retain source provenance;

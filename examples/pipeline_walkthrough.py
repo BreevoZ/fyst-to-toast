@@ -23,6 +23,7 @@ import subprocess
 import sys
 import time
 
+from fyst_to_toast import trajectory_h5 as schema
 from fyst_to_toast.cli import patch_to_ecsv as quickstart
 
 REPO = Path(__file__).resolve().parents[1]
@@ -51,33 +52,14 @@ def step(number, owner, files, content):
     print(f"\nStep {number}: {owner} · {files} · {content}")
 
 
-def unit_for(key):
-    """Shared arrays carry no units; print the adapter's contract units explicitly."""
-    if key == "times" or key.endswith("_time_s"):
-        return "s"
-    if key in ("azimuth", "elevation", "boresight_roll"):
-        return "rad"
-    if key.endswith("_deg_s"):
-        return "deg/s"
-    if key.endswith("_deg"):
-        return "deg"
-    if key == "position":
-        return "km"
-    if key == "velocity":
-        return "km/s"
-    if key.startswith("boresight_"):
-        return "1 (quaternion)"
-    return "1 (bitmask)" if key == "flags" else "1 (enum/index)"
-
-
-def describe_arrays(arrays):
+def describe_arrays(arrays, units):
     descriptions = {}
     for key, value in arrays.items():
         descriptions[key] = {
             "dtype": str(value.dtype), "shape": list(value.shape),
-            "unit_by_contract": unit_for(key),
+            "unit_by_contract": units[key],
         }
-        print(f"  {key:<25} {str(value.dtype):<8} {str(value.shape):<13} {unit_for(key)}")
+        print(f"  {key:<25} {str(value.dtype):<8} {str(value.shape):<13} {units[key]}")
     return descriptions
 
 
@@ -109,7 +91,7 @@ def roll_comparison(block, bore_quat, fp_quat, site, rotation_deg, schedule_angl
     from fyst_to_toast.trajectory_h5 import _boresight_with_roll
 
     arrays = block.arrays
-    az, el = arrays["fyst_az_deg"], arrays["fyst_el_deg"]
+    az, el = arrays[schema.H5_FYST_AZ], arrays[schema.H5_FYST_EL]
     offset = InstrumentOffset(dx=60.0, dy=0.0, instrument_rotation=rotation_deg)
     theta = compute_focal_plane_rotation(el, site=site, offset=offset)
     ref_az, ref_el = boresight_to_detector(az, el, offset, theta)
@@ -193,14 +175,14 @@ def draw_figures(folder, full, timeline, samples, blocks, obs_arrays, comparison
         # Do not connect across blocks or overhead gaps.
         take = np.unique(np.linspace(0, len(a["times"]) - 1, min(3500, len(a["times"]))).astype(int))
         elapsed = (a["times"] - origin.unix) / 60
-        theta = compute_focal_plane_rotation(a["fyst_el_deg"], site=timeline.site,
+        theta = compute_focal_plane_rotation(a[schema.H5_FYST_EL], site=timeline.site,
                                              offset=InstrumentOffset(dx=0, dy=0, instrument_rotation=rotation))
-        axes[0].plot(elapsed[take], a["fyst_az_deg"][take], color=COLORS["Boresight"])
-        axes[1].plot(elapsed[take], a["fyst_el_deg"][take], color=COLORS["Boresight"])
+        axes[0].plot(elapsed[take], a[schema.H5_FYST_AZ][take], color=COLORS["Boresight"])
+        axes[1].plot(elapsed[take], a[schema.H5_FYST_EL][take], color=COLORS["Boresight"])
         axes[2].plot(elapsed[take], theta[take], color="#13966a", label="FYST theta" if index == 0 else None)
-        axes[2].plot(elapsed[take], np.rad2deg(a["boresight_roll"])[take], color="#287fc1", label="TOAST rho" if index == 0 else None)
+        axes[2].plot(elapsed[take], np.rad2deg(a[schema.H5_BORESIGHT_ROLL])[take], color="#287fc1", label="TOAST rho" if index == 0 else None)
         # Keep all flag samples so subsampling cannot hide short turnarounds.
-        axes[3].step(elapsed, a["fyst_scan_flag"], where="post", color="#8267bc")
+        axes[3].step(elapsed, a[schema.H5_FYST_SCAN_FLAG], where="post", color="#8267bc")
         axes[4].step(elapsed, arrays["flags"], where="post", color="#d95056")
         for ax in axes:
             ax.axvspan(elapsed[0], elapsed[-1], color="black", alpha=0.035)
@@ -285,7 +267,7 @@ def draw_figures(folder, full, timeline, samples, blocks, obs_arrays, comparison
                                 va="top", family="monospace", fontsize=9)
     a = blocks[0].arrays
     times = a["times"]
-    raw = a["fyst_scan_flag"]
+    raw = a[schema.H5_FYST_SCAN_FLAG]
     flags = obs_arrays[0]["flags"]
     state_names = {0: "UNCLASSIFIED", 1: "SCIENCE", 2: "TURNAROUND", 3: "RETUNE"}
     writer = PillowWriter(fps=10)
@@ -296,7 +278,7 @@ def draw_figures(folder, full, timeline, samples, blocks, obs_arrays, comparison
             for label, values in xy.items():
                 lines[label].set_data(*values[trail].T)
                 markers[label].set_data([values[index, 0]], [values[index, 1]])
-            rho = a["boresight_roll"][index]
+            rho = a[schema.H5_BORESIGHT_ROLL][index]
             x, y = np.array([np.cos(rho), np.sin(rho)]), np.array([-np.sin(rho), np.cos(rho)])
             cross_x.set_data([-x[0], x[0]], [-x[1], x[1]])
             cross_y.set_data([-y[0], y[0]], [-y[1], y[1]])
@@ -351,7 +333,6 @@ def run(args):
     from toast.mpi import Comm
     from toast.ops import LoadHDF5, SaveHDF5
     from fyst_to_toast.generate import generate_trajectory
-    from fyst_to_toast.trajectory_h5 import _load_trajectory_block
     from fyst_to_toast.sim_fyst import SimFYST
 
     out = args.output_dir
@@ -401,11 +382,11 @@ def run(args):
         print(f"  {key:<25} {str(samples[key].dtype):<8} {str(getattr(samples[key], 'unit', '1'))}")
     print("\nFirst 3 rows (original values; no resampling):")
     print("\n".join(samples[:3].pformat(max_lines=-1, max_width=-1)))
-    print("FYST scan_flag counts:", counts(samples["scan_flag"]))
+    print("FYST scan_flag counts:", counts(samples[schema.ECSV_SCAN_FLAG]))
     roll_meta = {k: v for k, v in samples.meta.items() if k.startswith("roll_")}
     print("roll metadata: ", json.dumps(roll_meta, ensure_ascii=False))
     for b in samples.meta["blocks"]:
-        roll = samples["boresight_roll_deg"].value[b["first"]:b["last"]]
+        roll = samples[schema.ECSV_BORESIGHT_ROLL].value[b["first"]:b["last"]]
         print(f"  block {b['scan_index']}/{b['subscan_index']}: N={len(roll)}, "
               f"roll min/max/drift={roll.min():.6f}/{roll.max():.6f}/{np.ptp(roll):.6f} deg")
     record(source, "Step 2 / FYST reconstruction + adapter QTable", f"python tools/ecsv_reader.py {shlex.quote(str(source))} --view text --pager never --rows 5")
@@ -422,11 +403,12 @@ def run(args):
     if result.returncode:
         raise RuntimeError(f"Writer failed; see {writer_dir}/writer_cli.log")
     h5_paths = [writer_dir / name for name in json.loads((writer_dir / "files.json").read_text())]
-    print("Shared units describe the file contract; H5 shared datasets have no unit attribute.")
+    print("Shared units come from the H5 dataset attributes.")
     for path in h5_paths:
         print(f"\n{path}")
         with h5py.File(path) as saved:
-            describe_arrays(dict(saved["shared"].items()))
+            shared = saved["shared"]
+            describe_arrays(shared, {key: ds.attrs["units"] for key, ds in shared.items()})
             info = json.loads(saved["metadata/other"].attrs["trajectory_info"])
             print("  trajectory_info: ", json.dumps({k: info[k] for k in
                   ("case", "sample_rate_hz", "roll_source", "roll_convention", "block")}, ensure_ascii=False))
@@ -448,11 +430,11 @@ def run(args):
             assert native_count == 5
         finally:
             temporary.clear()
-        block = _load_trajectory_block(path)
+        block = schema._load_trajectory_block(path)
         blocks.append(block)
         assert len(block.arrays) == 13
         print(f"_TrajectoryBlock {block.observation_name}: Contains no focalplane / detector / Observation")
-        description = describe_arrays(block.arrays)
+        description = describe_arrays(block.arrays, schema.SHARED_UNITS)
         print("  metadata: trajectory_info, source_shared_array_sha256, source_site, actual_rate_hz, clock residual, roll convention/source")
         loader_summary.append({"name": block.observation_name, "temporary_detectors": native_count,
                                "arrays": description, "trajectory_info": block.trajectory_info,
@@ -481,7 +463,7 @@ def run(args):
             obs = data.obs[0]
             arrays = {key: obs.shared[key].data for key in obs.shared}
             print(f"\n{obs.name}: caller detectors={[str(d) for d in obs.local_detectors]}")
-            describe_arrays(arrays)
+            describe_arrays(arrays, obs[schema.SHARED_UNITS_KEY])
             info = json.loads(obs["simfyst_info"])
             spans = {name: [[int(iv.first), int(iv.last)] for iv in obs.intervals[name]]
                      for name in (op.scanning_interval, op.turnaround_interval, op.fyst_invalid_interval)}
@@ -490,11 +472,12 @@ def run(args):
             print("  rate_check: ", info["rate_check"])
             print("  roll source: ", info["roll_source"], info["roll_convention"])
             print("  detdata contains zero-initialized signal/flags; this example runs no sky/noise simulation.")
-            np.testing.assert_array_equal(arrays["boresight_roll"], block.arrays["boresight_roll"])
+            np.testing.assert_array_equal(arrays[schema.H5_BORESIGHT_ROLL], block.arrays[schema.H5_BORESIGHT_ROLL])
             obs_arrays.append({key: arrays[key].copy() for key in ("boresight_azel", "flags")})
             sim_summary.append({"name": obs.name, "simfyst_info": info, "intervals_samples_half_open": spans})
             SaveHDF5(volume=str(sim_dir), volume_index=None, force_serial=True).apply(data)
             saved_path = sim_dir / f"{obs.name}.h5"
+            schema.write_shared_units(saved_path, obs[schema.SHARED_UNITS_KEY])
             record(saved_path, "Step 5 / SimFYST caller Observation + SaveHDF5", f"python tools/h5reader.py {shlex.quote(str(saved_path))} --tree")
         finally:
             data.clear()
@@ -505,18 +488,18 @@ def run(args):
     block, arrays = blocks[0], blocks[0].arrays
     t = arrays["times"]
     j = min(123, len(t) - 1)
-    relative = arrays["fyst_block_time_s"]
+    relative = arrays[schema.H5_FYST_BLOCK_TIME]
     restored = Time(t[0], format="unix", scale="utc") + TimeDelta(relative[j] - relative[0], format="sec")
-    print(f"a. Time: sample {j}, FYST block_time_s={relative[j]:.9f} s, first sample block_time_s={relative[0]:.9f} s")
+    print(f"a. Time: sample {j}, FYST block_time={relative[j]:.9f} s, first sample block_time={relative[0]:.9f} s")
     print(f"   Astropy Time reconstructed from saved values={utc_ms(restored)}; TOAST Unix float64={t[j]:.9f} s → {utc_ms(t[j])}")
     print(f"   schedule start={schedule[0]['start_time']}; Astropy/Unix residual={restored.unix - t[j]:.3g} s; UTC text shows milliseconds only.")
     lon, lat, _ = qa.to_lonlat_angles(obs_arrays[0]["boresight_azel"])
     delta = np.arctan2(np.sin(lon + arrays["azimuth"]), np.cos(lon + arrays["azimuth"]))
-    print(f"b. Az: original Az={arrays['fyst_az_deg'][j]:.6f} deg, quaternion longitude={np.rad2deg(lon[j]):.6f} deg, "
+    print(f"b. Az: original Az={arrays[schema.H5_FYST_AZ][j]:.6f} deg, quaternion longitude={np.rad2deg(lon[j]):.6f} deg, "
           f"Projected back -longitude={-np.rad2deg(lon[j]):.6f} deg; After wrapping, max|lon+Az|={np.rad2deg(abs(delta)).max():.3g} deg")
     print("   [Source inspection] Q0=qa.from_lonlat_angles(-az, el, 0), then right-multiply by Rz(roll): trajectory_h5.py:_boresight_with_roll.")
     print("c. Flags: FYST enum → TOAST bitmask (selected block only; absent states have zero counts)")
-    raw, flags = arrays["fyst_scan_flag"], obs_arrays[0]["flags"]
+    raw, flags = arrays[schema.H5_FYST_SCAN_FLAG], obs_arrays[0]["flags"]
     flag_rows = []
     for code, mask in ((0, 1), (1, 0), (2, 4), (3, 1)):
         selected = raw == code
@@ -529,10 +512,10 @@ def run(args):
     comparison = roll_comparison(block, obs_arrays[0]["boresight_azel"], fp_quat, science.site,
                                  0.0, schedule_angle)
     theta, poses, errors = comparison
-    rho = np.rad2deg(arrays["boresight_roll"])
+    rho = np.rad2deg(arrays[schema.H5_BORESIGHT_ROLL])
     print(f"d. Roll: schedule boresight_angle={schedule_angle:.9f} deg ({schedule_angle_label}; one value per block)")
     print(f"   FYST mechanical theta range={theta.min():.9f}..{theta.max():.9f} deg; TOAST rho range={rho.min():.9f}..{rho.max():.9f} deg")
-    print(f"   Same sample {j}: El={arrays['fyst_el_deg'][j]:.9f}, theta={theta[j]:.9f}, rho={rho[j]:.9f} deg")
+    print(f"   Same sample {j}: El={arrays[schema.H5_FYST_EL][j]:.9f}, theta={theta[j]:.9f}, rho={rho[j]:.9f} deg")
     for label, error in errors.items():
         print(f"   [Verified] {label:<20} max detector separation={error:.12g} arcsec (all {len(t)} samples)")
     print("   [Source inspection] FYST +x = TOAST local -Y, so rho=-theta; TOAST azel_to_radec handles parallactic rotation.")

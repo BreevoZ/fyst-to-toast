@@ -45,11 +45,11 @@ def input_table(tmp_path, damage=None, *, second_block=False, legacy=False):
     n = first + count
     elapsed = np.arange(n, dtype=np.float64) * 0.1
     samples = QTable({
-        "timestamp_unix_s": (1_700_000_000.0 + elapsed) * u.s,
-        "time_s": elapsed * u.s,
-        "block_time_s": elapsed * u.s,
-        "az_deg": (100.0 + elapsed) * u.deg,
-        "el_deg": np.full(n, 50.0) * u.deg,
+        "unix_time": (1_700_000_000.0 + elapsed) * u.s,
+        "time": elapsed * u.s,
+        "block_time": elapsed * u.s,
+        "az": (100.0 + elapsed) * u.deg,
+        "el": np.full(n, 50.0) * u.deg,
         "az_velocity": np.ones(n) * u.deg / u.s,
         "el_velocity": np.zeros(n) * u.deg / u.s,
         "scan_flag": np.resize(np.array([1, 1, 2, 1], dtype=np.int8), n),
@@ -57,7 +57,7 @@ def input_table(tmp_path, damage=None, *, second_block=False, legacy=False):
         "subscan_index": (np.arange(n) >= first).astype(np.int32) if first else np.zeros(n, dtype=np.int32),
     })
     if not legacy:
-        samples["boresight_roll_deg"] = np.full(n, -50.0) * u.deg
+        samples["boresight_roll"] = np.full(n, -50.0) * u.deg
         samples.meta.update(roll_source="test", roll_convention=schema.ROLL_CONVENTION)
     blocks = []
     if first:
@@ -69,7 +69,7 @@ def input_table(tmp_path, damage=None, *, second_block=False, legacy=False):
     if damage == "unknown_enum":
         samples["scan_flag"][first + 3] = 7
     elif damage == "jitter":
-        samples["timestamp_unix_s"][first + 3] += 0.01 * u.s
+        samples["unix_time"][first + 3] += 0.01 * u.s
     elif damage == "bad_block_count":
         block["samples"] = 999
     elif damage is not None and damage.startswith("nonfinite:"):
@@ -102,6 +102,47 @@ def run_checker(monkeypatch, *args):
     path = "tools/check_writer_roundtrip.py"
     monkeypatch.setattr(sys, "argv", [path, *map(str, args)])
     runpy.run_path(str(ROOT / path), run_name="__main__")
+
+
+def test_writer_reads_pre_c7_ecsv_and_emits_only_current_names(tmp_path, monkeypatch):
+    samples, source = input_table(tmp_path)
+    samples["time"] += 15 * u.s  # Distinguish the timeline clock from the block clock.
+    for old, new in schema._LEGACY_NAMES.items():
+        if new in samples.colnames:
+            samples.rename_column(new, old)
+    assert "timestamp_unix_s" in samples.colnames and "boresight_roll_deg" in samples.colnames
+    samples.write(source, format="ascii.ecsv", overwrite=True)
+    original = source.read_bytes()
+    run_writer(monkeypatch, source)
+    folder = tmp_path / "hdf5"
+    run_checker(monkeypatch, source, folder)
+    assert source.read_bytes() == original
+    with h5py.File(next(folder.glob("*.h5"))) as saved:
+        shared = saved["shared"]
+        assert set(shared) == set(schema.SHARED_UNITS)
+        assert set(shared).isdisjoint(schema._LEGACY_NAMES)
+        np.testing.assert_array_equal(shared["times"][()], samples["timestamp_unix_s"].value)
+        np.testing.assert_array_equal(shared["fyst_time"][()], samples["time_s"].value)
+        np.testing.assert_array_equal(shared["fyst_block_time"][()], samples["block_time_s"].value)
+        np.testing.assert_array_equal(shared["fyst_az"][()], samples["az_deg"].value)
+        np.testing.assert_array_equal(shared["fyst_el"][()], samples["el_deg"].value)
+        np.testing.assert_array_equal(shared["fyst_az_velocity"][()], samples["az_velocity"].value)
+        np.testing.assert_array_equal(shared["fyst_el_velocity"][()], samples["el_velocity"].value)
+        np.testing.assert_array_equal(shared["boresight_roll"][()], samples["boresight_roll_deg"].to_value(u.rad))
+
+
+@pytest.mark.parametrize("old,new", [
+    (old, new) for old, new in schema._LEGACY_NAMES.items() if new in schema.TRAJECTORY_COLUMNS
+])
+def test_writer_refuses_duplicate_column_names(tmp_path, monkeypatch, capsys, old, new):
+    samples, source = input_table(tmp_path)
+    samples[old] = samples[new]
+    samples.write(source, format="ascii.ecsv", overwrite=True)
+    with pytest.raises(SystemExit) as error:
+        run_writer(monkeypatch, source)
+    assert error.value.code == 2
+    assert f"both '{old}' and '{new}'" in capsys.readouterr().err
+    assert not (tmp_path / "hdf5").exists()
 
 
 @pytest.mark.parametrize("key,value", [

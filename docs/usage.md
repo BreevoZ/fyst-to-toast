@@ -43,7 +43,9 @@ For example, after generating the Pong shortcut in its default directory, run
 ```python
 from astropy.table import QTable
 
-meta = QTable.read("output/generated/pong/fyst_trajectory.ecsv").meta
+samples = QTable.read("output/generated/pong/fyst_trajectory.ecsv")
+print(samples["az"].unit, samples["az"].info.description)
+meta = samples.meta
 print(meta["site_name"], meta["site_lat"], meta["site_lon"], meta["site_alt"])
 print(meta["generation"])
 ```
@@ -56,6 +58,24 @@ the YAML basename and SHA-256 digest as `input_file` and `input_sha256`.
 Keep `schedule.ecsv` for `save-trajectory-h5`. The writer checks its hash and
 compares the site fields present in the trajectory. It also accepts older
 trajectories without site or generation metadata.
+
+Each ECSV column has a description. Read physical units from the column, the H5
+dataset's `units` attribute or the SimFYST Observation's `shared_units` dictionary.
+
+| ECSV column | ECSV unit | H5 and SimFYST shared fields (units) |
+|---|---|---|
+| `time`, `block_time` | s | `fyst_time`, `fyst_block_time` (s) |
+| `unix_time` | s | `times` (s) |
+| `az`, `el` | deg | `fyst_az`, `fyst_el` (deg) and `azimuth`, `elevation` (rad) |
+| `az_velocity`, `el_velocity` | deg/s | `fyst_az_velocity`, `fyst_el_velocity` (deg/s) |
+| `boresight_roll` | deg | `boresight_roll` (rad) |
+| `scan_flag` | none | `fyst_scan_flag` (1), with derived TOAST `flags` (1) |
+| `scan_index`, `subscan_index` | none | `scan_index`, `subscan_index` (1) |
+
+`time` includes overhead and gaps since the timeline started. `block_time` follows
+the native FYST block clock. `unix_time` gives the absolute UTC timestamp.
+The writer and SimFYST accept older files with unit suffixes. They reject files
+that contain both the old and new names for the same field.
 
 ## Scheduled patches: `patch-to-ecsv`
 
@@ -177,6 +197,7 @@ try:
             trajectory_files=[str(run_dir / "hdf5/files.json")],
         ).apply(data)
     print([(obs.name, obs.n_all_samples) for obs in data.obs])
+    print(data.obs[0]["shared_units"])
     # Apply downstream TOAST operators here, before clearing the data.
 finally:
     data.clear()

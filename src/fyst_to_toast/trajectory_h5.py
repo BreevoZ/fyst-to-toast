@@ -22,19 +22,19 @@ if TYPE_CHECKING:
 
 
 # Per-sample ECSV contract shared by the generator and writer.
-ECSV_TIME_S = "time_s"
-ECSV_BLOCK_TIME_S = "block_time_s"
-ECSV_TIMESTAMP_UNIX_S = "timestamp_unix_s"
-ECSV_AZ_DEG = "az_deg"
-ECSV_EL_DEG = "el_deg"
+ECSV_TIME = "time"
+ECSV_BLOCK_TIME = "block_time"
+ECSV_UNIX_TIME = "unix_time"
+ECSV_AZ = "az"
+ECSV_EL = "el"
 ECSV_AZ_VELOCITY = "az_velocity"
 ECSV_EL_VELOCITY = "el_velocity"
 ECSV_SCAN_FLAG = "scan_flag"
 ECSV_SCAN_INDEX = "scan_index"
 ECSV_SUBSCAN_INDEX = "subscan_index"
-ECSV_BORESIGHT_ROLL_DEG = "boresight_roll_deg"
+ECSV_BORESIGHT_ROLL = "boresight_roll"
 # Shared ECSV / H5 metadata and the TOAST shared-array name (radians).
-H5_BORESIGHT_ROLL = "boresight_roll"
+H5_BORESIGHT_ROLL = ECSV_BORESIGHT_ROLL
 ROLL_SOURCE_KEY = "roll_source"
 ROLL_CONVENTION_KEY = "roll_convention"
 ROLL_NASMYTH_PORT_KEY = "roll_nasmyth_port"
@@ -61,19 +61,20 @@ ECSV_SAMPLES = "samples"
 ECSV_NATIVE_TIMESTEP_S = "native_timestep_s"
 ECSV_REQUESTED_TIMESTEP_S = "requested_timestep_s"
 
-TRAJECTORY_COLUMNS = (
-    ECSV_TIME_S,
-    ECSV_BLOCK_TIME_S,
-    ECSV_TIMESTAMP_UNIX_S,
-    ECSV_AZ_DEG,
-    ECSV_EL_DEG,
-    ECSV_AZ_VELOCITY,
-    ECSV_EL_VELOCITY,
-    ECSV_SCAN_FLAG,
-    ECSV_SCAN_INDEX,
-    ECSV_SUBSCAN_INDEX,
-    ECSV_BORESIGHT_ROLL_DEG,
-)
+ECSV_DESCRIPTIONS = {
+    ECSV_TIME: "Seconds since the observing timeline started.",
+    ECSV_BLOCK_TIME: "FYST block-relative sample time.",
+    ECSV_UNIX_TIME: "UTC Unix time of the sample.",
+    ECSV_AZ: "Mount azimuth of the boresight.",
+    ECSV_EL: "Mount elevation of the boresight.",
+    ECSV_AZ_VELOCITY: "Signed azimuth coordinate rate.",
+    ECSV_EL_VELOCITY: "Signed elevation rate.",
+    ECSV_SCAN_FLAG: "Original FYST scan classification code.",
+    ECSV_SCAN_INDEX: "FYST scan identifier.",
+    ECSV_SUBSCAN_INDEX: "FYST subscan identifier within the scan.",
+    ECSV_BORESIGHT_ROLL: "TOAST roll about the boresight.",
+}
+TRAJECTORY_COLUMNS = tuple(ECSV_DESCRIPTIONS)
 
 # FYST schedule site metadata. Older trajectory files omit these keys and generation.
 ECSV_SITE_KEYS = (
@@ -114,21 +115,92 @@ TRAJECTORY_BLOCK_KEYS = (
 )
 
 
-_TRAJECTORY_FIELDS = (
-    "times",
-    "azimuth",
-    "elevation",
-    "fyst_time_s",
-    "fyst_block_time_s",
-    "fyst_az_deg",
-    "fyst_el_deg",
-    "fyst_az_velocity_deg_s",
-    "fyst_el_velocity_deg_s",
-    "fyst_scan_flag",
-    "scan_index",
-    "subscan_index",
-)
+# Shared field -> (source column, output unit). Keep the three TOAST inputs first.
+H5_FYST_TIME = "fyst_time"
+H5_FYST_BLOCK_TIME = "fyst_block_time"
+H5_FYST_AZ = "fyst_az"
+H5_FYST_EL = "fyst_el"
+H5_FYST_AZ_VELOCITY = "fyst_az_velocity"
+H5_FYST_EL_VELOCITY = "fyst_el_velocity"
+H5_FYST_SCAN_FLAG = "fyst_scan_flag"
+TRAJECTORY_INPUTS = {
+    "times": (ECSV_UNIX_TIME, "s"),
+    "azimuth": (ECSV_AZ, "rad"),
+    "elevation": (ECSV_EL, "rad"),
+    H5_FYST_TIME: (ECSV_TIME, "s"),
+    H5_FYST_BLOCK_TIME: (ECSV_BLOCK_TIME, "s"),
+    H5_FYST_AZ: (ECSV_AZ, "deg"),
+    H5_FYST_EL: (ECSV_EL, "deg"),
+    H5_FYST_AZ_VELOCITY: (ECSV_AZ_VELOCITY, "deg/s"),
+    H5_FYST_EL_VELOCITY: (ECSV_EL_VELOCITY, "deg/s"),
+    H5_FYST_SCAN_FLAG: (ECSV_SCAN_FLAG, "1"),
+    ECSV_SCAN_INDEX: (ECSV_SCAN_INDEX, "1"),
+    ECSV_SUBSCAN_INDEX: (ECSV_SUBSCAN_INDEX, "1"),
+}
+_TRAJECTORY_FIELDS = tuple(TRAJECTORY_INPUTS)
 _TRAJECTORY_ARRAY_FIELDS = (*_TRAJECTORY_FIELDS, H5_BORESIGHT_ROLL)
+SHARED_UNITS_KEY = "shared_units"
+SHARED_UNITS = {
+    **{field: unit for field, (_, unit) in TRAJECTORY_INPUTS.items()},
+    H5_BORESIGHT_ROLL: "rad",
+    "flags": "1",
+    "boresight_azel": "1",
+    "boresight_radec": "1",
+    "position": "km",
+    "velocity": "km/s",
+}
+
+# Read-only aliases for fyst-to-toast <= 0.4 / pre-C7 files. Drop in a later release.
+_LEGACY_NAMES = {
+    "time_s": ECSV_TIME,
+    "block_time_s": ECSV_BLOCK_TIME,
+    "timestamp_unix_s": ECSV_UNIX_TIME,
+    "az_deg": ECSV_AZ,
+    "el_deg": ECSV_EL,
+    "boresight_roll_deg": ECSV_BORESIGHT_ROLL,
+    "fyst_time_s": H5_FYST_TIME,
+    "fyst_block_time_s": H5_FYST_BLOCK_TIME,
+    "fyst_az_deg": H5_FYST_AZ,
+    "fyst_el_deg": H5_FYST_EL,
+    "fyst_az_velocity_deg_s": H5_FYST_AZ_VELOCITY,
+    "fyst_el_velocity_deg_s": H5_FYST_EL_VELOCITY,
+}
+
+
+def _source_names(names, fields):
+    """Map current names to the original names used for IO and source hashes."""
+    source = {name: name for name in names}
+    for old, new in _LEGACY_NAMES.items():
+        if new in fields and old in source:
+            if new in source:
+                raise ValueError(f"Ambiguous trajectory input contains both {old!r} and {new!r}")
+            source[new] = source.pop(old)
+    return source
+
+
+def normalize_ecsv_columns(samples):
+    """Expose current names without modifying a caller's legacy table or its data."""
+    names = _source_names(samples.colnames, TRAJECTORY_COLUMNS)
+    changes = [(old, new) for new, old in names.items() if new != old]
+    if changes:
+        samples = samples.copy(copy_data=False)
+        for old, new in changes:
+            samples.rename_column(old, new)
+    return samples
+
+
+def shared_source_names(names):
+    """Resolve H5 shared names while retaining the original dataset keys."""
+    return _source_names(names, TRAJECTORY_INPUTS)
+
+
+def write_shared_units(path, units):
+    """Annotate shared datasets after native TOAST SaveHDF5 closes the file."""
+    import h5py
+
+    with h5py.File(path, "r+") as saved:
+        for name, dataset in saved["shared"].items():
+            dataset.attrs["units"] = units[name]
 
 
 _TRAJECTORY_INFO_KEY = "trajectory_info"
@@ -140,7 +212,7 @@ class _TrajectoryBlock:
     """Owned copies, independent of temporary TOAST storage.
 
     Frozen prevents attribute replacement, not edits inside arrays / dictionaries.
-    Times are Unix seconds, azimuth/elevation radians; FYST units are in field names.
+    Times are Unix seconds, azimuth/elevation radians. See SHARED_UNITS for all fields.
     source_site contains only lat/lon/height quantities, never the demo focalplane.
     """
 
@@ -181,7 +253,7 @@ def _validate_trajectory_arrays(arrays, block):
             raise ValueError(f"{key}: length {len(values)} != N={n_samples}")
     if block.get("samples") != n_samples:
         raise ValueError(f"trajectory_info block.samples must equal N={n_samples}")
-    unknown = np.setdiff1d(arrays["fyst_scan_flag"], [0, 1, 2, 3])
+    unknown = np.setdiff1d(arrays[H5_FYST_SCAN_FLAG], [0, 1, 2, 3])
     if unknown.size:
         raise ValueError(f"Unknown fyst_scan_flag values: {unknown.tolist()}")
     return _validate_clock(arrays["times"])
@@ -189,22 +261,10 @@ def _validate_trajectory_arrays(arrays, block):
 
 def _trajectory_arrays_from_ecsv(samples):
     """Convert ECSV columns to the loader's native input names and units."""
-    from astropy import units as u
-
-    return dict(zip(_TRAJECTORY_FIELDS, (
-        samples[ECSV_TIMESTAMP_UNIX_S].to_value(u.s),
-        samples[ECSV_AZ_DEG].to_value(u.rad),
-        samples[ECSV_EL_DEG].to_value(u.rad),
-        samples[ECSV_TIME_S].to_value(u.s),
-        samples[ECSV_BLOCK_TIME_S].to_value(u.s),
-        samples[ECSV_AZ_DEG].to_value(u.deg),
-        samples[ECSV_EL_DEG].to_value(u.deg),
-        samples[ECSV_AZ_VELOCITY].to_value(u.deg / u.s),
-        samples[ECSV_EL_VELOCITY].to_value(u.deg / u.s),
-        np.asarray(samples[ECSV_SCAN_FLAG]),
-        np.asarray(samples[ECSV_SCAN_INDEX]),
-        np.asarray(samples[ECSV_SUBSCAN_INDEX]),
-    ), strict=True))
+    return {
+        key: np.asarray(samples[column]) if unit == "1" else samples[column].to_value(unit)
+        for key, (column, unit) in TRAJECTORY_INPUTS.items()
+    }
 
 
 def _load_trajectory_block(path: str | Path) -> _TrajectoryBlock:
@@ -215,13 +275,18 @@ def _load_trajectory_block(path: str | Path) -> _TrajectoryBlock:
     plus roll, synthesized from roll_deg only for legacy H5 without the array.
     Invalid trajectory content raises ValueError. Native IO errors propagate.
     """
+    import h5py
     from toast import Data, ops
     from toast.mpi import Comm
 
+    path = Path(path).expanduser().resolve()
+    # Reject duplicate names before TOAST interprets either dataset's attributes.
+    with h5py.File(path, "r") as saved:
+        names = shared_source_names(saved["shared"])
     data = Data(Comm(world=None))
     try:
         ops.LoadHDF5(
-            files=[str(Path(path).expanduser().resolve())],
+            files=[str(path)],
             detdata=[],
             force_serial=True,
         ).apply(data)
@@ -233,9 +298,9 @@ def _load_trajectory_block(path: str | Path) -> _TrajectoryBlock:
         if H5_BORESIGHT_ROLL in obs.shared:
             fields.append(H5_BORESIGHT_ROLL)
         for key in fields:
-            if key not in obs.shared:
+            if key not in names or names[key] not in obs.shared:
                 raise ValueError(f"Missing trajectory field: {key}")
-            arrays[key] = np.copy(obs.shared[key].data)
+            arrays[key] = np.copy(obs.shared[names[key]].data)
 
         raw_info = obs.get(_TRAJECTORY_INFO_KEY)
         try:
@@ -397,15 +462,15 @@ def _roll_from_ecsv(samples, roll_deg=0.0):
     """Resolve and validate roll once for all blocks; also used by the CLI."""
     if np.ndim(roll_deg) != 0 or not np.isfinite(roll_deg):
         raise ValueError("roll_deg must be a finite scalar angle")
-    if ECSV_BORESIGHT_ROLL_DEG in samples.colnames:
+    if ECSV_BORESIGHT_ROLL in samples.colnames:
         if roll_deg != 0:
             raise ValueError(
-                f"{ECSV_BORESIGHT_ROLL_DEG} cannot be combined with non-default --roll-deg"
+                f"{ECSV_BORESIGHT_ROLL} cannot be combined with non-default --roll-deg"
             )
         source = _validate_roll_metadata(samples.meta)
         from astropy import units as u
 
-        values = np.asarray(samples[ECSV_BORESIGHT_ROLL_DEG].to_value(u.rad))
+        values = np.asarray(samples[ECSV_BORESIGHT_ROLL].to_value(u.rad))
     else:
         source = ROLL_SOURCE_LEGACY_SCALAR
         values = np.full(len(samples), np.deg2rad(roll_deg), dtype=np.float64)
@@ -462,6 +527,7 @@ def write_trajectory_blocks(
         to_toast_flags,
     )
 
+    samples = normalize_ecsv_columns(samples)
     roll_values, roll_source = _roll_from_ecsv(samples, roll_deg)
     folder = Path(output_dir)
     case = samples.meta[ECSV_CASE]
@@ -483,7 +549,7 @@ def write_trajectory_blocks(
             part = samples[block[ECSV_FIRST] : block[ECSV_LAST]]
             inputs = _trajectory_arrays_from_ecsv(part)
             times, az, el = (inputs[key] for key in _TRAJECTORY_FIELDS[:3])
-            dt = np.diff(part[ECSV_BLOCK_TIME_S].to_value(u.s))
+            dt = np.diff(part[ECSV_BLOCK_TIME].to_value(u.s))
             np.testing.assert_allclose(
                 dt, block[ECSV_NATIVE_TIMESTEP_S], rtol=0, atol=1e-9
             )
@@ -514,7 +580,7 @@ def write_trajectory_blocks(
             position, velocity = site.position_velocity(times)
 
             # 3. FYST enum → TOAST bitmask; retain raw enums and turnaround samples.
-            original_flags = inputs["fyst_scan_flag"]
+            original_flags = inputs[H5_FYST_SCAN_FLAG]
             flags = to_toast_flags(
                 original_flags,
                 turnaround_mask=defaults.shared_mask_unstable_scanrate,
@@ -549,7 +615,7 @@ def write_trajectory_blocks(
                     "block": block,
                     **(
                         {"roll_deg": roll_deg}
-                        if ECSV_BORESIGHT_ROLL_DEG not in samples.colnames
+                        if ECSV_BORESIGHT_ROLL not in samples.colnames
                         else {}
                     ),
                     ROLL_SOURCE_KEY: roll_source,
@@ -578,6 +644,8 @@ def write_trajectory_blocks(
         ).apply(data)
         if not all((folder / name).is_file() for name in files):
             raise RuntimeError("SaveHDF5 did not produce all expected files")
+        for name in files:
+            write_shared_units(folder / name, SHARED_UNITS)
         return files
     finally:
         data.clear()

@@ -52,6 +52,7 @@ def test_window_geometry_and_contract(tmp_path, with_offset):
     assert {path.name for path in tmp_path.iterdir()} == OUTPUTS
     samples = QTable.read(tmp_path / "fyst_trajectory.ecsv")
     assert tuple(samples.colnames) == schema.TRAJECTORY_COLUMNS
+    assert {k: samples[k].info.description for k in samples.colnames} == schema.ECSV_DESCRIPTIONS
     assert set(samples.meta) == set(schema.TRAJECTORY_META_KEYS)
     schedule = QTable.read(tmp_path / "schedule.ecsv")
     for key in schema.ECSV_SITE_KEYS:
@@ -72,8 +73,8 @@ def test_window_geometry_and_contract(tmp_path, with_offset):
     assert set(metadata) == set(schema.TRAJECTORY_BLOCK_KEYS)
     assert metadata["start_s"] == metadata["first_sample_s"] == 0.0
     assert metadata["stop_s"] == metadata["last_sample_s"]
-    assert samples["timestamp_unix_s"][0].to_value(u.s) == Time(START, scale="utc").unix
-    np.testing.assert_allclose(np.diff(samples["block_time_s"].value), 0.1, atol=1e-9, rtol=0)
+    assert samples["unix_time"][0].to_value(u.s) == Time(START, scale="utc").unix
+    np.testing.assert_allclose(np.diff(samples["block_time"].value), 0.1, atol=1e-9, rtol=0)
     assert report["first_sample_utc"] == START
     assert report["last_sample_utc"] == read_timeline(tmp_path / "schedule.ecsv").end_time.utc.isot
     assert report["total_science_samples"] == len(samples)
@@ -81,8 +82,8 @@ def test_window_geometry_and_contract(tmp_path, with_offset):
     assert report["computed_params"]["end_time_iso"] == "2026-08-13 03:50:45.147"
     assert report["computed_params"]["duration"] == pytest.approx(metadata["stop_s"])
     assert json.loads((tmp_path / "report.json").read_text()) == report
-    az = samples["az_deg"].value
-    el = samples["el_deg"].value
+    az = samples["az"].value
+    el = samples["el"].value
     if with_offset:
         np.testing.assert_allclose(el, 51.40406372647897, rtol=0, atol=1e-9)
         np.testing.assert_allclose([az.min(), az.max()], [51.10232411073114, 78.35232411073115], atol=1e-9, rtol=0)
@@ -159,7 +160,7 @@ def check_h5_to_simfyst(tmp_path, report, block_count):
         for obs, block in zip(data.obs, report["science_blocks"], strict=True):
             assert json.loads(obs["trajectory_info"])["generation"] == samples.meta["generation"]
             sl = slice(block["first"], block["last"])
-            np.testing.assert_array_equal(obs.shared["times"].data, samples["timestamp_unix_s"][sl].value)
+            np.testing.assert_array_equal(obs.shared["times"].data, samples["unix_time"][sl].value)
             info = json.loads(obs["simfyst_info"])
             assert info["rate_check"]["rtol"] == info["stored_rate_check"]["rtol"] == 1e-3
     finally:
@@ -188,7 +189,7 @@ def test_split_deep56_window(tmp_path):
     assert samples.meta["generation"]["field"] == asdict(inputs["field"])
     assert len(samples) == len(reference) == report["total_science_samples"] == 143986
     # Only the subscan ID and the block-local clock change on splitting.
-    for name in set(reference.colnames) - {"subscan_index", "block_time_s"}:
+    for name in set(reference.colnames) - {"subscan_index", "block_time"}:
         np.testing.assert_array_equal(samples[name], reference[name])
     pairs = schedule_to_trajectories(timeline)
     assert len(pairs) == 4
@@ -205,8 +206,8 @@ def test_split_deep56_window(tmp_path):
         assert (meta["first"], meta["last"]) == (first, last)
         chunk = samples[first:last]
         np.testing.assert_array_equal(chunk["subscan_index"], i)
-        np.testing.assert_array_equal(chunk["timestamp_unix_s"].value, get_absolute_times(trajectory).unix)
-        for column, native in [("block_time_s", "times"), ("az_deg", "az"), ("el_deg", "el"),
+        np.testing.assert_array_equal(chunk["unix_time"].value, get_absolute_times(trajectory).unix)
+        for column, native in [("block_time", "times"), ("az", "az"), ("el", "el"),
                                ("az_velocity", "az_vel"), ("el_velocity", "el_vel"), ("scan_flag", "scan_flag")]:
             np.testing.assert_array_equal(chunk[column].value, getattr(trajectory, native))
         first = last
@@ -233,7 +234,7 @@ def test_rounded_split_edges(tmp_path):
     # A 110 s scan split in thirds needs millisecond rounding at both joins.
     assert [round(block.duration * 1000) for block, _ in pairs] == [36667, 36666, 36667]
     times = np.concatenate([get_absolute_times(scan.trajectory).unix for _, scan in pairs])
-    np.testing.assert_array_equal(times, samples["timestamp_unix_s"].value)
+    np.testing.assert_array_equal(times, samples["unix_time"].value)
     assert (np.diff(times) > 0).all()
     assert len(times) == report["total_science_samples"] == 1101
 
@@ -351,11 +352,11 @@ def test_window_schedule_replays_exported_samples(tmp_path, module, velocity):
     (_, scan), = schedule_to_trajectories(timeline)
     trajectory = scan.trajectory
     absolute = get_absolute_times(trajectory)
-    np.testing.assert_array_equal(trajectory.times, samples["block_time_s"].to_value(u.s))
-    np.testing.assert_array_equal((absolute - timeline.start_time).sec, samples["time_s"].to_value(u.s))
-    np.testing.assert_array_equal(absolute.unix, samples["timestamp_unix_s"].to_value(u.s))
-    np.testing.assert_array_equal(trajectory.az, samples["az_deg"].to_value(u.deg))
-    np.testing.assert_array_equal(trajectory.el, samples["el_deg"].to_value(u.deg))
+    np.testing.assert_array_equal(trajectory.times, samples["block_time"].to_value(u.s))
+    np.testing.assert_array_equal((absolute - timeline.start_time).sec, samples["time"].to_value(u.s))
+    np.testing.assert_array_equal(absolute.unix, samples["unix_time"].to_value(u.s))
+    np.testing.assert_array_equal(trajectory.az, samples["az"].to_value(u.deg))
+    np.testing.assert_array_equal(trajectory.el, samples["el"].to_value(u.deg))
     np.testing.assert_array_equal(trajectory.scan_flag, samples["scan_flag"])
     assert report["first_sample_utc"] == absolute[0].utc.isot
     assert report["last_sample_utc"] == absolute[-1].utc.isot

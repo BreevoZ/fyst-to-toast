@@ -7,22 +7,7 @@ import h5py
 import numpy as np
 import yaml
 
-TOAST_UNITS = {
-    "times": "s",
-    "fyst_time_s": "s",
-    "azimuth": "rad",
-    "elevation": "rad",
-    "fyst_az_deg": "deg",
-    "fyst_el_deg": "deg",
-    "fyst_az_velocity_deg_s": "deg / s",
-    "fyst_el_velocity_deg_s": "deg / s",
-    "boresight_azel": "1",
-    "boresight_radec": "1",
-    "flags": "bitmask",
-    "fyst_scan_flag": "enum",
-    "scan_index": "index",
-    "subscan_index": "index",
-}
+from fyst_to_toast import trajectory_h5 as schema
 
 
 def decoded(value):
@@ -102,15 +87,19 @@ def dataset_columns(dataset, prefix="", detector=None):
     """Flatten vector/record fields into columns; cap very wide generic tensors."""
     columns = {}
     unit = decoded(dataset.attrs.get("unit", dataset.attrs.get("units")))
-    if "toast_format_version" in dataset.file.attrs and dataset.name.startswith("/shared/"):
-        unit = TOAST_UNITS.get(dataset.name.rsplit("/", 1)[-1], unit)
+    if (unit is None and "toast_format_version" in dataset.file.attrs
+            and dataset.name.startswith("/shared/")):
+        # Legacy TOAST shared datasets have no unit attributes.
+        key = dataset.name.rsplit("/", 1)[-1]
+        canonical, = schema.shared_source_names([key])
+        unit = schema.SHARED_UNITS.get(canonical)
     field_units = {}
     schema_name = dataset.name + ".__table_column_meta__"
     if dataset.dtype.names and schema_name in dataset.file:
         lines = [decoded(line) for line in dataset.file[schema_name][:1000]]
         # Read plain column descriptions, not the following Astropy tagged metadata.
-        schema = yaml.safe_load("\n".join(lines).split("\nmeta:", 1)[0]) or {}
-        field_units = {field["name"]: field.get("unit") for field in schema.get("datatype", [])}
+        meta = yaml.safe_load("\n".join(lines).split("\nmeta:", 1)[0]) or {}
+        field_units = {field["name"]: field.get("unit") for field in meta.get("datatype", [])}
     fields = dataset.dtype.names or (None,)
     for field in fields:
         dtype = dataset.dtype.fields[field][0] if field is not None else dataset.dtype
@@ -136,22 +125,21 @@ def table_view(file, node="trajectory", detector=0):
     if node == "trajectory":
         if not native or "shared/times" not in file:
             raise ValueError("No TOAST shared/times in this file; press Tab to browse the HDF5 tree")
-        # Degree columns are display conversions; canonical Az/El remain in radians.
-        fields = [
-            ("time_s", "fyst_time_s", "s", False),
-            ("timestamp_unix_s", "times", "s", False),
-            ("az_deg", "azimuth", "deg", True),
-            ("el_deg", "elevation", "deg", True),
-            ("scan", "scan_index", "index", False),
-            ("subscan", "subscan_index", "index", False),
-            ("toast_flags", "flags", "bitmask", False),
-            ("fyst_flag", "fyst_scan_flag", "enum", False),
-        ]
-        columns = {
-            label: Column(file[f"shared/{name}"], unit=unit, degrees=degrees)
-            for label, name, unit, degrees in fields
-            if f"shared/{name}" in file
-        }
+        shared = file["shared"]
+        names = schema.shared_source_names(shared)
+        # Prefer the original FYST degree arrays. TOAST-only files need a display conversion.
+        columns = {}
+        for key, (column, unit) in schema.TRAJECTORY_INPUTS.items():
+            if key in names:
+                degrees = unit == "rad"
+                columns[column] = Column(shared[names[key]], unit="deg" if degrees else unit,
+                                         degrees=degrees)
+        roll = schema.H5_BORESIGHT_ROLL
+        if roll in shared:
+            columns[schema.ECSV_BORESIGHT_ROLL] = Column(shared[roll], unit="deg", degrees=True)
+        columns = {key: columns[key] for key in schema.TRAJECTORY_COLUMNS if key in columns}
+        if "flags" in shared:
+            columns["toast_flags"] = Column(shared["flags"], unit=schema.SHARED_UNITS["flags"])
         meta = {
             "file_attributes": attributes(file),
             "shared_attributes": attributes(file["shared"]),
@@ -160,7 +148,7 @@ def table_view(file, node="trajectory", detector=0):
             meta.update(attributes(file["metadata/other"]))
         info = meta.get("trajectory_info", {})
         meta["start_utc"] = info.get("start_utc", "")
-        meta["display_units"] = "Az/El shown in degrees; original shared datasets are radians"
+        meta["display_units"] = "Az, El and roll shown in degrees"
         return TableView(columns, len(file["shared/times"]), meta, "Trajectory · degree view")
     obj = file[node]
     if isinstance(obj, h5py.Group):
@@ -192,19 +180,5 @@ def table_view(file, node="trajectory", detector=0):
     if obj.dtype.names:
         meta["fields"] = list(obj.dtype.names)
     columns = dataset_columns(obj, detector=selected)
-    if native and obj.name.startswith("/shared/"):
-        key = obj.name.rsplit("/", 1)[-1]
-        units = {
-            "times": "s",
-            "fyst_time_s": "s",
-            "azimuth": "rad",
-            "elevation": "rad",
-            "fyst_az_deg": "deg",
-            "fyst_el_deg": "deg",
-            "fyst_az_velocity_deg_s": "deg / s",
-            "fyst_el_velocity_deg_s": "deg / s",
-        }
-        for column in columns.values():
-            column.unit = units.get(key, column.unit)
     title = obj.name + (f" · detector {selected}" if selected is not None else "")
     return TableView(columns, count, meta, title)

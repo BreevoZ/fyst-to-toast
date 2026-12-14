@@ -9,6 +9,7 @@ os.environ["OPENBLAS_NUM_THREADS"] = "1"
 
 import hashlib
 import json
+import runpy
 import shutil
 import socket
 from itertools import pairwise
@@ -45,20 +46,6 @@ SAMPLE_EXPECTATIONS = {
         "rate_hz": 10.000000011980832,
     },
 }
-FIELDS = (
-    "times",
-    "azimuth",
-    "elevation",
-    "fyst_time_s",
-    "fyst_block_time_s",
-    "fyst_az_deg",
-    "fyst_el_deg",
-    "fyst_az_velocity_deg_s",
-    "fyst_el_velocity_deg_s",
-    "fyst_scan_flag",
-    "scan_index",
-    "subscan_index",
-)
 
 
 @pytest.fixture(scope="session", autouse=True)
@@ -108,9 +95,12 @@ def assert_original_arrays_and_metadata(path):
     """h5py is the independent reference for native LoadHDF5 output."""
     block = _load_trajectory_block(path)
     with h5py.File(path, "r") as saved:
-        assert set(block.arrays) == {*FIELDS, schema.H5_BORESIGHT_ROLL}
-        for key in FIELDS:
-            expected = saved[f"shared/{key}"][()]
+        assert set(block.arrays) == set(schema._TRAJECTORY_ARRAY_FIELDS)
+        # The committed fixtures keep pre-C7 dataset names and hashes.
+        stored = {schema._LEGACY_NAMES.get(key, key): key for key in saved["shared"]}
+        assert len(schema._TRAJECTORY_FIELDS) == 12
+        for key in schema._TRAJECTORY_FIELDS:
+            expected = saved["shared"][stored[key]][()]
             actual = block.arrays[key]
             assert actual.dtype == expected.dtype, key
             assert actual.shape == expected.shape, key
@@ -147,29 +137,40 @@ def test_committed_arrays_and_metadata(sample_path):
     assert_original_arrays_and_metadata(sample_path)
 
 
+def test_viewer_legacy_shared_units(sample_path):
+    table_view = runpy.run_path(str(REPO / "tools/_hdf5_table.py"))["table_view"]
+    with h5py.File(sample_path, "r") as saved:
+        raw = table_view(saved, "/shared")
+        trajectory = table_view(saved)
+        assert raw["fyst_az_deg"].unit == trajectory["az"].unit == "deg"
+        assert raw["azimuth"].unit == "rad"
+        assert raw["fyst_block_time_s"].unit == trajectory["block_time"].unit == "s"
+        assert raw["fyst_az_velocity_deg_s"].unit == trajectory["az_velocity"].unit == "deg/s"
+        assert trajectory["az"][0] == saved["shared/fyst_az_deg"][0]
+
+
+@pytest.mark.parametrize("old,new", [
+    (old, new) for old, new in schema._LEGACY_NAMES.items() if new in schema.TRAJECTORY_INPUTS
+])
+def test_reject_duplicate_shared_names(ces_path, tmp_path, old, new):
+    path = tmp_path / "ambiguous.h5"
+    shutil.copyfile(ces_path, path)
+    with h5py.File(path, "r+") as saved:
+        saved["shared"][new] = saved["shared"][old]
+    with pytest.raises(ValueError, match=f"both '{old}' and '{new}'"):
+        _load_trajectory_block(path)
+
+
 @pytest.mark.parametrize("roll_mode", ["legacy", "legacy_nonzero", "zero", "ramp"])
 def test_committed_write_load_roundtrip(sample_path, tmp_path, roll_mode):
     """Rebuild writer input from committed original arrays, without local ECSV."""
     original = _load_trajectory_block(sample_path)
     arrays, info = original.arrays, original.trajectory_info
     samples = QTable()
-    # Use original degrees, not a lossy inverse conversion from stored radians.
-    for column, field, unit in (
-        ("timestamp_unix_s", "times", u.s),
-        ("time_s", "fyst_time_s", u.s),
-        ("block_time_s", "fyst_block_time_s", u.s),
-        ("az_deg", "fyst_az_deg", u.deg),
-        ("el_deg", "fyst_el_deg", u.deg),
-        ("az_velocity", "fyst_az_velocity_deg_s", u.deg / u.s),
-        ("el_velocity", "fyst_el_velocity_deg_s", u.deg / u.s),
-    ):
-        samples[column] = arrays[field] * unit
-    for column, field in (
-        ("scan_flag", "fyst_scan_flag"),
-        ("scan_index", "scan_index"),
-        ("subscan_index", "subscan_index"),
-    ):
-        samples[column] = arrays[field]
+    # Rebuild from the original FYST degrees, skipping TOAST's radian copies.
+    for field, (column, unit) in schema.TRAJECTORY_INPUTS.items():
+        if unit != "rad":
+            samples[column] = arrays[field] if unit == "1" else arrays[field] * u.Unit(unit)
     # The fixture contains one block, so only the table slice becomes local.
     block = {**info["block"], "first": 0, "last": len(samples)}
     samples.meta.update(case=info["case"], start_utc=info["start_utc"], blocks=[block])
@@ -181,7 +182,7 @@ def test_committed_write_load_roundtrip(sample_path, tmp_path, roll_mode):
         roll_deg = np.linspace(-20.0, 30.0, len(samples))
     source = schema.ROLL_SOURCE_LEGACY_SCALAR
     if not roll_mode.startswith("legacy"):
-        samples[schema.ECSV_BORESIGHT_ROLL_DEG] = roll_deg * u.deg
+        samples[schema.ECSV_BORESIGHT_ROLL] = roll_deg * u.deg
         source = (
             "test_ramp" if roll_mode == "ramp" else schema.ROLL_SOURCE_PLACEHOLDER_ZERO
         )
@@ -219,11 +220,11 @@ def test_committed_write_load_roundtrip(sample_path, tmp_path, roll_mode):
     assert loaded.trajectory_info == expected_info
     assert loaded.roll_source == source
     assert loaded.roll_convention == schema.ROLL_CONVENTION
-    assert set(loaded.arrays) == {*FIELDS, schema.H5_BORESIGHT_ROLL}
+    assert set(loaded.arrays) == set(schema._TRAJECTORY_ARRAY_FIELDS)
     np.testing.assert_array_equal(
         loaded.arrays[schema.H5_BORESIGHT_ROLL], np.deg2rad(roll_deg)
     )
-    for key in FIELDS:
+    for key in schema._TRAJECTORY_FIELDS:
         assert loaded.arrays[key].dtype == arrays[key].dtype, key
         assert loaded.arrays[key].shape == arrays[key].shape, key
         assert loaded.arrays[key].tobytes() == arrays[key].tobytes(), key
@@ -232,6 +233,8 @@ def test_committed_write_load_roundtrip(sample_path, tmp_path, roll_mode):
         assert manifest is not None
         assert len(manifest) == 18
         assert set(manifest) == set(saved["shared"])
+        assert set(manifest).isdisjoint(schema._LEGACY_NAMES)
+        assert {k: ds.attrs["units"] for k, ds in saved["shared"].items()} == schema.SHARED_UNITS
         for key, dataset in saved["shared"].items():
             assert hashlib.sha256(dataset[()].tobytes()).hexdigest() == manifest[key]
         # Independent point-by-point oracle catches multiplication order and sign.
@@ -313,7 +316,7 @@ def test_writer_rejects_conflicting_roll(tmp_path, monkeypatch, capsys):
     import sys
     from fyst_to_toast.cli import save_trajectory_h5
 
-    samples = QTable({schema.ECSV_BORESIGHT_ROLL_DEG: np.zeros(3) * u.deg})
+    samples = QTable({schema.ECSV_BORESIGHT_ROLL: np.zeros(3) * u.deg})
     samples.meta.update(
         {
             schema.ROLL_SOURCE_KEY: schema.ROLL_SOURCE_PLACEHOLDER_ZERO,
@@ -371,7 +374,7 @@ def test_committed_clock_and_nominal_rate(sample_path):
 def test_ces_sweeps_and_complete_turnarounds(ces_path):
     block = _load_trajectory_block(ces_path)
     flags = block.arrays["fyst_scan_flag"]
-    velocity = block.arrays["fyst_az_velocity_deg_s"]
+    velocity = block.arrays["fyst_az_velocity"]
     # Runs use half-open sample spans [first, last), without changing the input.
     edges = np.r_[0, np.flatnonzero(flags[1:] != flags[:-1]) + 1, len(flags)]
     assert edges.tolist() == [0, 477, 497, 1175, 1195, 1873, 1893, 2571, 2591, 2611]
@@ -385,7 +388,7 @@ def test_ces_sweeps_and_complete_turnarounds(ces_path):
             assert np.sign(velocity[first]) == np.sign(velocity[first - 1])
             assert np.sign(velocity[last - 1]) == np.sign(velocity[last])
             assert np.sign(velocity[first]) == -np.sign(velocity[last - 1])
-    assert np.all(block.arrays["fyst_el_deg"] == 50)
+    assert np.all(block.arrays["fyst_el"] == 50)
 
 
 def test_daisy_starts_in_turnaround_and_varies_elevation():
@@ -393,7 +396,7 @@ def test_daisy_starts_in_turnaround_and_varies_elevation():
     flags = block.arrays["fyst_scan_flag"]
     assert np.all(flags[:5] == 2)
     assert np.all(flags[5:] == 1)
-    elevation = block.arrays["fyst_el_deg"]
+    elevation = block.arrays["fyst_el"]
     assert elevation.min() == pytest.approx(79.04457108202241, rel=0, abs=1e-12)
     assert elevation.max() == pytest.approx(80.51415846553718, rel=0, abs=1e-12)
 
@@ -401,15 +404,15 @@ def test_daisy_starts_in_turnaround_and_varies_elevation():
 @pytest.mark.parametrize(
     "damage, message",
     [
-        ("missing_field", "Missing trajectory field: fyst_el_deg"),
+        ("missing_field", "Missing trajectory field: fyst_el"),
         ("non_increasing", "times must be strictly increasing"),
         ("gap", "uniform clock.*gap or jitter"),
         ("unknown_flag", r"Unknown fyst_scan_flag values: \[7\]"),
         ("hash", "hash mismatch for fyst_az_deg"),
         ("derived_hash", "hash mismatch for boresight_azel"),
         ("samples", r"block.samples must equal N={samples}"),
-        ("nonfinite", "fyst_el_deg: all values must be finite"),
-        ("shape", "fyst_el_deg: expected a 1-D array"),
+        ("nonfinite", "fyst_el: all values must be finite"),
+        ("shape", "fyst_el: expected a 1-D array"),
         ("json", "trajectory_info must be valid JSON"),
     ],
 )

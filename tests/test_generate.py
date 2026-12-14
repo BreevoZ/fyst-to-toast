@@ -234,10 +234,21 @@ def test_ecsv_writer_contract(tmp_path, case, duration_s, quickstart):
             samples = QTable.read(source)
             assert samples.meta[schema.ECSV_CASE] == case
             assert tuple(samples.colnames) == schema.TRAJECTORY_COLUMNS
+            for key in samples.colnames:
+                assert samples[key].info.description == schema.ECSV_DESCRIPTIONS[key]
+                assert len(samples[key].info.description.splitlines()) == 1
+            for key in ("time", "block_time", "unix_time"):
+                assert samples[key].unit == u.s
+            for key in ("az", "el", "boresight_roll"):
+                assert samples[key].unit == u.deg
+            for key in ("az_velocity", "el_velocity"):
+                assert samples[key].unit == u.deg / u.s
+            for key in ("scan_flag", "scan_index", "subscan_index"):
+                assert samples[key].unit is None
             assert set(samples.meta) == set(schema.TRAJECTORY_META_KEYS)
-            roll = samples[schema.ECSV_BORESIGHT_ROLL_DEG]
+            roll = samples[schema.ECSV_BORESIGHT_ROLL]
             assert roll.unit == u.deg and roll.dtype == np.float64
-            np.testing.assert_array_equal(roll.value, -samples[schema.ECSV_EL_DEG].value)
+            np.testing.assert_array_equal(roll.value, -samples[schema.ECSV_EL].value)
             if case == "ces":
                 np.testing.assert_array_equal(roll.value, np.full(len(samples), -50.0))
             else:
@@ -315,7 +326,7 @@ def test_build_nasmyth_roll(tmp_path, port, sign):
         ))],
         source,
     )
-    roll = samples[schema.ECSV_BORESIGHT_ROLL_DEG]
+    roll = samples[schema.ECSV_BORESIGHT_ROLL]
     np.testing.assert_array_equal(roll.value, -sign * trajectory.el)
     assert roll.unit == u.deg and roll.dtype == np.float64
     assert samples.meta[schema.ROLL_NASMYTH_PORT_KEY] == port
@@ -475,30 +486,30 @@ def test_crossing_ces_replays_exported_samples(tmp_path, export_patch, filename)
     absolute = get_absolute_times(traj)
     np.testing.assert_allclose(np.diff(traj.times), 0.2, rtol=1e-3, atol=0)
     np.testing.assert_array_equal(
-        samples["time_s"].to_value(u.s), (absolute - timeline.start_time).sec,
+        samples["time"].to_value(u.s), (absolute - timeline.start_time).sec,
     )
-    np.testing.assert_array_equal(samples["timestamp_unix_s"].to_value(u.s), absolute.unix)
-    np.testing.assert_array_equal(samples["block_time_s"].to_value(u.s), traj.times)
-    np.testing.assert_array_equal(samples["az_deg"].to_value(u.deg), traj.az)
-    np.testing.assert_array_equal(samples["el_deg"].to_value(u.deg), traj.el)
+    np.testing.assert_array_equal(samples["unix_time"].to_value(u.s), absolute.unix)
+    np.testing.assert_array_equal(samples["block_time"].to_value(u.s), traj.times)
+    np.testing.assert_array_equal(samples["az"].to_value(u.deg), traj.az)
+    np.testing.assert_array_equal(samples["el"].to_value(u.deg), traj.el)
     np.testing.assert_array_equal(samples["az_velocity"].to_value(u.deg / u.s), traj.az_vel)
     np.testing.assert_array_equal(samples["el_velocity"].to_value(u.deg / u.s), traj.el_vel)
     np.testing.assert_array_equal(samples["scan_flag"], traj.scan_flag)
     np.testing.assert_array_equal(samples["scan_index"], block.scan_index)
     np.testing.assert_array_equal(samples["subscan_index"], block.subscan_index)
     np.testing.assert_array_equal(
-        samples["boresight_roll_deg"].to_value(u.deg), -timeline.site.nasmyth_sign * traj.el,
+        samples["boresight_roll"].to_value(u.deg), -timeline.site.nasmyth_sign * traj.el,
     )
 
 
 @pytest.mark.parametrize("case,duration_s", [("pong", 1500), ("daisy", 600)])
 def test_science_el_final_matches_last_sample(tmp_path, export_patch, case, duration_s):
     _, samples, _ = export_patch(case, duration_s)
-    assert samples["el_deg"][0] != samples["el_deg"][-1]
+    assert samples["el"][0] != samples["el"][-1]
     for filename in ("full_timeline.ecsv", "schedule.ecsv"):
         table = QTable.read(tmp_path / filename)
         row, = table[table["block_type"] == "science"]
-        assert row["el_final"] == samples["el_deg"][-1]
+        assert row["el_final"] == samples["el"][-1]
 
 
 def test_scheduler_im1_boresight_to_h5(tmp_path, export_patch):
@@ -515,8 +526,8 @@ def test_scheduler_im1_boresight_to_h5(tmp_path, export_patch):
     block, = timeline.science_blocks
     assert block.metadata["detector_offset"] == asdict(offset)
     assert block.metadata["detector_elevation"] == patch.elevation
-    az = samples["az_deg"].to_value(u.deg)
-    el = samples["el_deg"].to_value(u.deg)
+    az = samples["az"].to_value(u.deg)
+    el = samples["el"].to_value(u.deg)
     assert block.elevation != patch.elevation
     np.testing.assert_array_equal(el, block.elevation)
     rotation = compute_focal_plane_rotation(el, site=timeline.site, offset=offset)
@@ -537,5 +548,5 @@ def test_scheduler_im1_boresight_to_h5(tmp_path, export_patch):
         "label": "IM1", "name": offset.name, "dx_arcmin": offset.dx, "dy_arcmin": offset.dy,
         "instrument_rotation_deg": offset.instrument_rotation,
     }
-    np.testing.assert_array_equal(loaded.arrays["azimuth"], samples["az_deg"].to_value(u.rad))
-    np.testing.assert_array_equal(loaded.arrays["elevation"], samples["el_deg"].to_value(u.rad))
+    np.testing.assert_array_equal(loaded.arrays["azimuth"], samples["az"].to_value(u.rad))
+    np.testing.assert_array_equal(loaded.arrays["elevation"], samples["el"].to_value(u.rad))

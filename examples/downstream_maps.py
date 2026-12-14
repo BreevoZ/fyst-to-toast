@@ -41,7 +41,7 @@ from toast.ops.mapmaker_utils import CovarianceAndHits
 from toast.schedule import GroundSchedule
 
 from fyst_to_toast.sim_fyst import SimFYST
-from fyst_to_toast.trajectory_h5 import _load_trajectory_block
+from fyst_to_toast.trajectory_h5 import SHARED_UNITS_KEY, _load_trajectory_block
 
 iers.conf.auto_download = False
 PATCHES = {"ces": (330.0, -50.0), "daisy": (83.82, -5.39), "pong": (84.63, -7.03)}
@@ -369,6 +369,7 @@ def simulate(telescope, manifest, sky_iqu, sky_i, nside, folder, patch, noise, s
     try:
         if schedule is None:
             SimFYST(telescope=telescope, trajectory_files=[str(manifest)]).apply(data)
+            print("SimFYST shared units", data.obs[0][SHARED_UNITS_KEY])
         else:
             apply_simground(data, telescope, schedule)
         layout = structure(data)

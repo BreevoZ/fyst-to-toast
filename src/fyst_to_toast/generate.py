@@ -216,11 +216,11 @@ def build_trajectory_table(
         else:
             absolute = scan_clock[offset:offset + len(trajectory.times)]
         chunk = QTable()
-        chunk[schema.ECSV_TIME_S] = (absolute - origin).sec * u.s
-        chunk[schema.ECSV_BLOCK_TIME_S] = trajectory.times * u.s
-        chunk[schema.ECSV_TIMESTAMP_UNIX_S] = absolute.unix * u.s
-        chunk[schema.ECSV_AZ_DEG] = trajectory.az * u.deg
-        chunk[schema.ECSV_EL_DEG] = trajectory.el * u.deg
+        chunk[schema.ECSV_TIME] = (absolute - origin).sec * u.s
+        chunk[schema.ECSV_BLOCK_TIME] = trajectory.times * u.s
+        chunk[schema.ECSV_UNIX_TIME] = absolute.unix * u.s
+        chunk[schema.ECSV_AZ] = trajectory.az * u.deg
+        chunk[schema.ECSV_EL] = trajectory.el * u.deg
         chunk[schema.ECSV_AZ_VELOCITY] = trajectory.az_vel * u.deg / u.s
         chunk[schema.ECSV_EL_VELOCITY] = trajectory.el_vel * u.deg / u.s
         chunk[schema.ECSV_SCAN_FLAG] = trajectory.scan_flag
@@ -230,7 +230,7 @@ def build_trajectory_table(
         chunk[schema.ECSV_SUBSCAN_INDEX] = np.full(
             len(chunk), block.subscan_index, dtype=np.int32
         )
-        chunk[schema.ECSV_BORESIGHT_ROLL_DEG] = (
+        chunk[schema.ECSV_BORESIGHT_ROLL] = (
             np.asarray(
                 toast_boresight_roll_deg(
                     trajectory.el, science_timeline.site
@@ -252,8 +252,8 @@ def build_trajectory_table(
                 schema.ECSV_LAST: offset + len(chunk),
                 schema.ECSV_START_S: float((block.t_start - origin).sec),
                 schema.ECSV_STOP_S: float((block.t_stop - origin).sec),
-                schema.ECSV_FIRST_SAMPLE_S: float(chunk[schema.ECSV_TIME_S][0].value),
-                schema.ECSV_LAST_SAMPLE_S: float(chunk[schema.ECSV_TIME_S][-1].value),
+                schema.ECSV_FIRST_SAMPLE_S: float(chunk[schema.ECSV_TIME][0].value),
+                schema.ECSV_LAST_SAMPLE_S: float(chunk[schema.ECSV_TIME][-1].value),
                 schema.ECSV_SAMPLES: len(chunk),
                 schema.ECSV_NATIVE_TIMESTEP_S: float(
                     np.median(np.diff(trajectory.times))
@@ -265,7 +265,9 @@ def build_trajectory_table(
         )
         offset += len(chunk)
     samples = vstack(chunks)
-    if not np.all(np.diff(samples[schema.ECSV_TIMESTAMP_UNIX_S].value) > 0):
+    for name, description in schema.ECSV_DESCRIPTIONS.items():
+        samples[name].info.description = description
+    if not np.all(np.diff(samples[schema.ECSV_UNIX_TIME].value) > 0):
         raise RuntimeError("Native timestamps must be strictly increasing")
     samples.meta = {
         schema.ECSV_CASE: label,
@@ -274,7 +276,7 @@ def build_trajectory_table(
         schema.ECSV_GENERATOR: generator,
         schema.ECSV_SOURCE_SCHEDULE_SHA256: sha256(source),
         schema.ECSV_BLOCKS: blocks,
-        schema.ECSV_TIME_NOTE: "time_s since timeline start; block_time_s is unchanged Trajectory.times",
+        schema.ECSV_TIME_NOTE: "time since timeline start; block_time is unchanged Trajectory.times",
         schema.ROLL_SOURCE_KEY: schema.ROLL_SOURCE_FYST,
         schema.ROLL_CONVENTION_KEY: schema.ROLL_CONVENTION,
         schema.ROLL_NASMYTH_PORT_KEY: science_timeline.site.nasmyth_port,
