@@ -1,5 +1,6 @@
 """Step-by-step FYST → ECSV → TOAST H5 → SimFYST walkthrough and roll comparison.
 
+The default Orion Nebula Daisy includes FYST calibrations and two science blocks.
 This teaching example imports fyst_trajectories directly;
 the library dependency boundary applies to src/. It reuses the generator, writer, loader, and SimFYST
 without reimplementing scheduling, motion, flags, or intervals. All outputs go under output/.
@@ -25,6 +26,7 @@ import time
 from fyst_to_toast.cli import patch_to_ecsv as quickstart
 
 REPO = Path(__file__).resolve().parents[1]
+# With calibrations, the 5400 s Daisy shortcut window fits only one science block.
 DEFAULT_DURATION_S = 6000.0
 
 
@@ -576,7 +578,8 @@ def main():
     parser.add_argument("case", nargs="?", choices=("ces", "daisy", "pong"), default="daisy")
     parser.add_argument("--output-dir", type=Path)
     parser.add_argument("--duration-s", type=float, default=DEFAULT_DURATION_S,
-                        help="Scheduling window including native overhead; default 6000 s, at least two science blocks")
+                        help=f"Window including calibrations (default {DEFAULT_DURATION_S:g} s "
+                             "for two Daisy science blocks)")
     parser.add_argument("--sample-rate", type=float, default=10.0, metavar="HZ",
                         help="Requested trajectory sampling rate; default 10 Hz")
     parser.add_argument("--overwrite", action="store_true")

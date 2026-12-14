@@ -42,8 +42,9 @@ requires a FYST `ObservingPatch`, an Astropy
 `examples/patches/{ces,daisy,pong}.yaml` or a caller's `--patch-file PATH`.
 Shortcuts require a source checkout, identified relative to the CLI module by
 `pyproject.toml` and `examples/patches/`. Wheel users supply `--patch-file PATH`
-and `--start UTC`. The CLI owns the case reference starts and 10800-second window;
-the YAML templates own the scan parameters, including their 0.1-second timestep.
+and `--start UTC`. The CLI sets the reference starts and defaults to a 5400-second
+window for the `daisy` and `pong` shortcuts and 10800 seconds otherwise. The YAML templates
+set the scan parameters, including their 0.1-second timestep.
 Invalid YAML or rejected constructor arguments produce a CLI error naming the file.
 The library has no example inputs. If the scheduler finds no science, the library
 returns a `no_science` report and the CLI exits with code 1. The default run writes

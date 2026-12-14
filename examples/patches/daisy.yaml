@@ -1,20 +1,21 @@
-# Daisy: petals around the field centre, scanned where the field is on the sky
-# (no `elevation`). Copy and edit. Angles in deg, speeds in deg/s, times in s.
-# Commented keys are optional; the value shown is FYST's default.
-name: native Daisy
-ra_center: 180
-dec_center: -30
-width: 2
-height: 2
+# Orion Nebula Daisy from FYST docs/trajectory_examples.rst (Daisy Scan).
+# Rising at 2027-04-28T15:58:00 UTC. Angles in deg, times in s.
+name: Orion Nebula
+ra_center: 83.82
+dec_center: -5.39
+# Petals span at least 2 * (radius + turn_radius) = 1.4 deg (overhead_timeline.rst).
+# Round FYST's full petal bound (1.485 deg including integration steps) up to 1.5.
+width: 1.5
+height: 1.5
 scan_type: daisy
-velocity: 0.3             # on-sky speed
+velocity: 0.3             # on-sky speed in deg/s
 # priority: 1.0           # only matters with several patches
 # weight: 1.0
 scan_params:
-  radius: 1               # characteristic radius; petals reach past it by at least turn_radius
-  turn_radius: 0.3        # radius of curvature of the turns
-  # avoidance_radius: 0.1   # keep this far from the exact centre
-  # start_acceleration: 0.5 # ramp-up acceleration, deg/s^2
+  radius: 0.5             # characteristic radius
+  turn_radius: 0.2        # radius of curvature of the turns
+  avoidance_radius: 0.0   # pass through the centre
+  start_acceleration: 0.5 # ramp-up acceleration in deg/s^2
   timestep: 0.1           # >= 0.05 for the scheduler
-# module: IM1             # One Prime-Cam bay or [IM5, IM6] for the midpoint
+# module: IM6             # Example bay. Use [IM5, IM6] for the midpoint.
 # Both the selected centre and the boresight must stay above the elevation limit.

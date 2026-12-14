@@ -35,14 +35,19 @@ def offline_geometry():
         yield
 
 
-@pytest.fixture(scope="module", params=[("ces", 1470), ("daisy", 1500), ("pong", 2280)])
+# First calibrated windows at 5 Hz for CES, Orion Nebula petals and a 480 s Orion A cycle.
+@pytest.fixture(scope="module", params=[("ces", 1500), ("daisy", 2100), ("pong", 2520)])
 def generated5(request, tmp_path_factory, quickstart):
     pytest.importorskip("fyst_trajectories", exc_type=ImportError)
     from fyst_to_toast.generate import generate_trajectory
 
     case, duration = request.param
     folder = tmp_path_factory.mktemp(f"rate5_{case}")
-    with iers.conf.set_temp("auto_download", False), solar_system_ephemeris.set("builtin"):
+    with (
+        iers.conf.set_temp("auto_download", False),
+        iers.earth_orientation_table.set(iers.IERS_A.open(iers.IERS_A_FILE)),
+        solar_system_ephemeris.set("builtin"),
+    ):
         report = generate_trajectory(
             quickstart.example_patch(case),
             folder, start=quickstart.DEFAULT_START[case],

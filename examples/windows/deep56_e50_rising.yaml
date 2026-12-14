@@ -3,10 +3,10 @@
 # Supply --start/--duration-s per scan.
 az_window: [50, 76]  # Azimuth bounds, deg.
 elevation: 50  # Elevation, deg.
-velocity: 1  # Azimuth coordinate rate, deg/s; on-sky speed = v*cos(El).
+velocity: 1.1668  # Azimuth rate = 0.75 deg/s on sky / cos(50 deg).
 az_accel: 1.0  # Azimuth acceleration, deg/s^2; optional, default 1.0.
 timestep: 0.1  # Sample interval, s; optional, FYST default when absent.
-module: IM1  # Example bay. Use [IM5, IM6] for the midpoint of two bays.
+module: IM6  # Example bay. Use [IM5, IM6] for the midpoint of two bays.
 field:  # Optional, used only for FYST drift warnings; all values in deg.
   ra_center: 20  # Right ascension of field center, deg.
   dec_center: -3  # Declination of field center, deg.

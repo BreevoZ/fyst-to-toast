@@ -43,9 +43,12 @@ def test_every_observation_intervals_and_metadata(case, data, tmp_path, quicksta
         pytest.importorskip("fyst_trajectories", exc_type=ImportError)
         from fyst_to_toast.generate import generate_trajectory
 
-        # First nonempty science windows on the scheduler's 30-second grid.
-        duration_s = {"ces": 1470, "daisy": 1500, "pong": 2280}[case]
-        with solar_system_ephemeris.set("builtin"):
+        # First 30 s grid windows fitting CES, Orion Nebula petals and a full Pong cycle after calibration.
+        duration_s = {"ces": 1500, "daisy": 2100, "pong": 2520}[case]
+        with (
+            iers.earth_orientation_table.set(iers.IERS_A.open(iers.IERS_A_FILE)),
+            solar_system_ephemeris.set("builtin"),
+        ):
             report = generate_trajectory(
                 quickstart.example_patch(case),
                 tmp_path, start=quickstart.DEFAULT_START[case], duration_s=duration_s,

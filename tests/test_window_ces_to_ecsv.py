@@ -140,11 +140,12 @@ def test_cli_template(window_cli, required, captured, tmp_path, monkeypatch, rat
     destination, kwargs = captured[0]
     assert destination == folder
     assert kwargs["az_window"] == [50, 76]
-    assert kwargs["elevation"] == 50 and kwargs["velocity"] == 1
+    # Deep56 uses the planned 280 GHz bay at 0.75 deg/s on sky.
+    assert kwargs["elevation"] == 50 and kwargs["velocity"] == 1.1668
     assert kwargs["az_accel"] == 1.0
     assert kwargs["sample_rate_hz"] == (10.0 if rate is None else rate)
-    assert kwargs["detector_offset"] == get_primecam_offset("IM1")
-    assert kwargs["detector_label"] == "IM1"
+    assert kwargs["detector_offset"] == get_primecam_offset("IM6")
+    assert kwargs["detector_label"] == "IM6"
     assert kwargs["field"] == FieldRegion(20, -3, 60, 14)
     assert TEMPLATE.read_bytes() == original
 

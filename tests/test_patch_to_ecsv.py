@@ -7,8 +7,10 @@ for key in ("MPI_DISABLE", "OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS"):
 
 import hashlib
 import json
+import math
 import sys
 
+import numpy as np
 import pytest
 
 pytest.importorskip("fyst_trajectories", exc_type=ImportError)
@@ -31,6 +33,18 @@ def test_template_loads(quickstart, case, scan_type, timestep_index):
     assert patch.scan_params["timestep"] == 0.1
     assert list(patch.scan_params)[timestep_index] == "timestep"
     assert patch == quickstart.load_patch(path)
+    if case == "ces":
+        # CES takes an azimuth rate rounded to four decimals for 0.75 deg/s on sky.
+        assert patch.velocity == 1.1668
+        assert patch.velocity * math.cos(math.radians(patch.elevation)) == pytest.approx(0.75, abs=5e-6)
+    elif case == "daisy":
+        # FYST's Orion Nebula example, with a box covering the full petal reach.
+        assert (patch.ra_center, patch.dec_center) == (83.82, -5.39)
+        assert (patch.width, patch.height, patch.velocity) == (1.5, 1.5, 0.3)
+        assert patch.scan_params == {
+            "radius": 0.5, "turn_radius": 0.2, "avoidance_radius": 0.0,
+            "start_acceleration": 0.5, "timestep": 0.1,
+        }
 
 
 def test_window_template_loads(quickstart):
@@ -39,7 +53,38 @@ def test_window_template_loads(quickstart):
     patch = quickstart.load_patch(quickstart.PATCH_DIR / "ces_window.yaml")
     assert patch.scan_type == "constant_el"
     assert (patch.scan_params["az_min"], patch.scan_params["az_max"]) == (50, 76)
-    assert patch.detector_offset == get_primecam_offset("IM1")
+    # The Deep56 template targets the planned 280 GHz position at El 50.
+    assert patch.detector_offset == get_primecam_offset("IM6")
+    assert (patch.velocity, patch.elevation) == (1.1668, 50)
+
+
+@pytest.mark.parametrize("case,seconds,counts", [
+    # Pong fits seven and four complete 480 s cycles. Daisy uses the remaining time after slews.
+    ("pong", "5280.000", [33601, 19201]),
+    ("daisy", "5353.002", [36000, 17530]),
+])
+def test_orion_shortcuts_within_mount_limits(quickstart, tmp_path, monkeypatch, capsys, case, seconds, counts):
+    monkeypatch.setattr(sys, "argv", ["patch-to-ecsv", case, "--output-dir", str(tmp_path)])
+    quickstart.main()
+    console = capsys.readouterr()
+    assert console.err == ""
+    assert console.out == f"complete | 2 science blocks | {seconds} s | {tmp_path}\n"
+    samples = QTable.read(tmp_path / "fyst_trajectory.ecsv")
+    generation = samples.meta["generation"]
+    assert generation["start_utc"] == "2027-04-28T15:58:00.000"
+    assert generation["duration_s"] == 5400
+    assert samples["el_deg"].value.max() < 60
+    assert [b["samples"] for b in samples.meta["blocks"]] == counts
+    for block in samples.meta["blocks"]:
+        # Differentiate inside each native block, never across the gap.
+        part = samples[block["first"]:block["last"]]
+        times = part["block_time_s"].value
+        for axis, speed, accel in [("az", 3, 1.5), ("el", 1, 0.75)]:
+            velocity = part[f"{axis}_velocity"].value
+            np.testing.assert_allclose(velocity, np.gradient(part[f"{axis}_deg"].value, times),
+                                       rtol=0, atol=1e-10)
+            assert np.max(np.abs(velocity)) <= speed
+            assert np.max(np.abs(np.gradient(velocity, times))) <= accel
 
 
 @pytest.fixture
@@ -147,9 +192,10 @@ def test_cli_patch_module(quickstart, tmp_path, monkeypatch, case):
     from fyst_trajectories.overhead import read_timeline
 
     path = tmp_path / f"{case}.yaml"
-    path.write_text((quickstart.PATCH_DIR / path.name).read_text() + "module: IM1\n")
+    # Enable the example bay exactly as a user would in the shipped template.
+    path.write_text((quickstart.PATCH_DIR / path.name).read_text().replace("# module: IM6", "module: IM6"))
     patch = quickstart.load_patch(path)
-    offset = get_primecam_offset("IM1")
+    offset = get_primecam_offset("IM6")
     assert patch.detector_offset == offset
     folder = tmp_path / "generated"
     monkeypatch.setattr(sys, "argv", [
@@ -159,7 +205,7 @@ def test_cli_patch_module(quickstart, tmp_path, monkeypatch, case):
     quickstart.main()
     report = json.loads((folder / "report.json").read_text())
     schedule = read_timeline(folder / "schedule.ecsv")
-    assert report["detector_label"] == schedule.metadata["detector_label"] == "IM1"
+    assert report["detector_label"] == schedule.metadata["detector_label"] == "IM6"
     assert schedule.science_blocks
     for block in schedule.science_blocks:
         assert block.metadata["detector_offset"] == asdict(offset)

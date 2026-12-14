@@ -213,12 +213,13 @@ def test_invalid_requested_sample_rate(tmp_path, rate, quickstart):
     assert not folder.exists()
 
 
-# Pong's documented night includes an initial planet calibration before science.
-@pytest.mark.parametrize("case,duration_s", [("ces", 1800), ("pong", 2400)])
+# Orion A needs room for the initial calibrations, slew and a whole 480 s Pong cycle.
+@pytest.mark.parametrize("case,duration_s", [("ces", 1800), ("pong", 2520)])
 def test_ecsv_writer_contract(tmp_path, case, duration_s, quickstart):
     iers_path = os.environ.get("FYST_TO_TOAST_TEST_IERS")
     with iers.conf.set_temp("auto_download", False):
-        table = iers.IERS_A.open(iers_path) if iers_path else iers.IERS_Auto.open()
+        # Use the bundled predictions explicitly for the April 2027 example.
+        table = iers.IERS_A.open(iers_path or iers.IERS_A_FILE)
         with (
             iers.earth_orientation_table.set(table),
             solar_system_ephemeris.set("builtin"),
@@ -439,7 +440,11 @@ def export_patch(tmp_path, quickstart):
         assert report["status"] == "complete"
         return patch, QTable.read(tmp_path / "fyst_trajectory.ecsv"), report
 
-    with iers.conf.set_temp("auto_download", False), solar_system_ephemeris.set("builtin"):
+    with (
+        iers.conf.set_temp("auto_download", False),
+        iers.earth_orientation_table.set(iers.IERS_A.open(iers.IERS_A_FILE)),
+        solar_system_ephemeris.set("builtin"),
+    ):
         yield run
 
 

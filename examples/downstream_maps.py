@@ -44,7 +44,8 @@ from fyst_to_toast.sim_fyst import SimFYST
 from fyst_to_toast.trajectory_h5 import _load_trajectory_block
 
 iers.conf.auto_download = False
-PATCHES = {"ces": (330.0, -50.0), "daisy": (180.0, -30.0), "pong": (180.0, -30.0)}
+PATCHES = {"ces": (330.0, -50.0), "daisy": (83.82, -5.39), "pong": (84.63, -7.03)}
+PLOT_ARCMIN_PER_PIXEL = {PATCHES["ces"]: 4, PATCHES["daisy"]: 0.6, PATCHES["pong"]: 1.2}
 # Installed TOAST 3.0.5: observation.py:62-68,100-110; ops/mapmaker_binning.py:82-85;
 # CovarianceAndHits (ops/mapmaker_utils/mapmaker_utils.py):1039-1041,1060-1062.
 SHARED_MASK = 15  # invalid | processing | unstable_scanrate | irregular; includes turnaround=4.
@@ -333,7 +334,7 @@ def save_products(result, folder, patch):
         image_map = values.astype(float).copy()
         image_map[~(result["hits"] > 0 if label == "hits" else valid)] = hp.UNSEEN
         hp.gnomview(image_map, nest=True, rot=patch, xsize=600, ysize=360,
-                    reso=4 if patch == PATCHES["ces"] else 0.6,
+                    reso=PLOT_ARCMIN_PER_PIXEL[patch],
                     title=f"{folder.name}: {label}", unit="K" if label in "IQU" else "hits",
                     notext=True)
         fig = plt.gcf()

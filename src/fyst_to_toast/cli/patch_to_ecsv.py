@@ -17,7 +17,7 @@ Examples (from the repository root):
   patch-to-ecsv --patch-file examples/patches/ces_window.yaml \
       --start 2026-08-13T03:20:45.147 --duration-s 16080
 
-YAML accepts ObservingPatch arguments. Use module: IM1 for one Prime-Cam bay
+YAML accepts ObservingPatch arguments. Use module: IM6 for one Prime-Cam bay
 or module: [IM5, IM6] for the midpoint of two bays. See examples/patches/.
 Minimal CES (angles in deg, velocity in deg/s, timestep in s):
   name: my CES
@@ -26,7 +26,7 @@ Minimal CES (angles in deg, velocity in deg/s, timestep in s):
   width: 30
   height: 8
   scan_type: constant_el
-  velocity: 1
+  velocity: 1.1668  # 0.75 deg/s on sky / cos(50 deg)
   elevation: 50
   scan_params: {timestep: 0.1, az_accel: 1.0}
 
@@ -49,11 +49,13 @@ from ._common import (
 REPO = checkout_root()
 PATCH_DIR = REPO / "examples/patches" if REPO else None
 DEFAULT_DURATION_S = 10800
+# The Orion Nebula and Orion A field T both rise below El 60 deg in this window.
+ORION_START = "2027-04-28T15:58:00"
+ORION_DURATION_S = 5400
 DEFAULT_START = {
     "ces": "2026-08-02T01:25:00",
-    "daisy": "2026-03-15T04:00:00",
-    # FYST docs/trajectory_examples.rst:143 (f095c51).
-    "pong": "2026-03-15T01:00:00",
+    "daisy": ORION_START,
+    "pong": ORION_START,
 }
 
 
@@ -110,8 +112,8 @@ def main():
     parser.add_argument(
         "--duration-s",
         type=float,
-        default=DEFAULT_DURATION_S,
-        help=f"Scheduling window including overhead; default {DEFAULT_DURATION_S} s",
+        help=f"Scheduling window including overhead (daisy and pong shortcuts {ORION_DURATION_S} s, "
+             f"otherwise {DEFAULT_DURATION_S} s)",
     )
     parser.add_argument(
         "--sample-rate", type=float, default=None, metavar="HZ",
@@ -139,6 +141,8 @@ def main():
         parser.error("Exactly one of case or --patch-file is required")
     if args.patch_file is not None and args.start is None:
         parser.error("--start is required with --patch-file")
+    if args.duration_s is None:
+        args.duration_s = ORION_DURATION_S if args.case in ("daisy", "pong") else DEFAULT_DURATION_S
     if not math.isfinite(args.duration_s) or args.duration_s <= 0:
         parser.error("duration-s must be finite and positive")
     if args.sample_rate is not None and (not math.isfinite(args.sample_rate) or args.sample_rate <= 0):

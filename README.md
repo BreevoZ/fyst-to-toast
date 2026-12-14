@@ -43,6 +43,12 @@ save-trajectory-h5 "$RUN_DIR/fyst_trajectory.ecsv"  # writes $RUN_DIR/hdf5/
 The `ces`, `daisy` and `pong` shortcuts use templates in the source checkout.
 With a wheel, use `patch-to-ecsv --patch-file PATH --start UTC`.
 
+The CES examples scan at 0.75 deg/s on the sky at 50° elevation. Both Deep56
+templates use IM6 as the example bay for the planned 280 GHz position.
+`patch-to-ecsv daisy` tracks the Orion Nebula and `patch-to-ecsv pong` scans
+Orion A field T. Both use a 90-minute window starting at 2027-04-28 15:58 UTC
+to keep the boresight below 60°.
+
 Both generators write `schedule.ecsv` and `fyst_trajectory.ecsv`. The H5 writer
 saves one file per block and a `files.json` manifest for SimFYST. Each command
 prints a one-line summary. FYST warnings remain visible on stderr.

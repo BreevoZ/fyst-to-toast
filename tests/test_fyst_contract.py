@@ -54,7 +54,9 @@ def test_writer_schedule_contract(case, tmp_path, quickstart):
 
     start = Time(quickstart.DEFAULT_START[case], scale="utc", precision=3)
     patch = quickstart.example_patch(case)
-    timeline = generate_observing_timeline(patch, start, 1800)
+    # The April 2027 Daisy needs bundled predictions and time for the initial calibrations.
+    with iers.earth_orientation_table.set(iers.IERS_A.open(iers.IERS_A_FILE)):
+        timeline = generate_observing_timeline(patch, start, 2100 if case == "daisy" else 1800)
     write_timeline_ecsv(timeline, tmp_path)
     schedule = tmp_path / "full_timeline.ecsv"
     native = read_timeline(schedule).site

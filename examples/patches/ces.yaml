@@ -8,7 +8,7 @@ dec_center: -50
 width: 30                 # field size on the sky
 height: 8
 scan_type: constant_el
-velocity: 1               # azimuth coordinate rate; on-sky speed = velocity * cos(elevation)
+velocity: 1.1668          # Azimuth rate = 0.75 deg/s on sky / cos(50 deg).
 elevation: 50             # scan elevation (the module's when `module` is set)
 # priority: 1.0           # lower = more urgent; only matters with several patches
 # weight: 1.0             # higher = preferred; only matters with several patches
@@ -19,4 +19,4 @@ scan_params:
   # rising: true          # true = rising (east) pass, false = setting (west); omit = whichever opens first
   # lsa_window: [310, 330]  # local sidereal angle window; fixes the timing; not with az_min/az_max
   # az_min / az_max       # fixed azimuth window instead of the crossing range: see ces_window.yaml
-# module: IM1             # One Prime-Cam bay or [IM5, IM6] for the midpoint
+# module: IM6             # Example bay. Use [IM5, IM6] for the midpoint.

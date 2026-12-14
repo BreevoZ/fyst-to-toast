@@ -2,8 +2,8 @@
 # by the field's pass on that side of the meridian, with optional calibrations.
 # To replay an observing-plan row at its own start time, use
 # window-ces-to-ecsv instead.
-# Example: Deep56 rising window, observed with the Prime-Cam bay IM1
-# (an example bay, not a deployed module position). Run with, e.g.:
+# Deep56 rising window with IM6 as the example bay (planned 280 GHz position).
+# Run with:
 #   patch-to-ecsv --patch-file examples/patches/ces_window.yaml \
 #       --start 2026-08-13T03:20:45.147 --duration-s 16080
 # Angles in deg, speeds in deg/s, times in s. Other keys as in ces.yaml.
@@ -13,8 +13,8 @@ dec_center: -3
 width: 60
 height: 14
 scan_type: constant_el
-velocity: 1               # azimuth coordinate rate; on-sky speed = velocity * cos(elevation)
-elevation: 50             # the module's elevation; FYST raises the boresight to hold it
+velocity: 1.1668          # Azimuth rate = 0.75 deg/s on sky / cos(50 deg).
+elevation: 50             # Module elevation. FYST adjusts the boresight to hold it.
 scan_params:
   az_min: 50              # give both; az_min < az_max; across 0/360 write e.g. [355, 370]
   az_max: 76
@@ -22,4 +22,4 @@ scan_params:
   az_accel: 1.0
   # az_padding: 0.0       # widens the window on each side
   # rising: true          # names the window's side; needed only if the window touches the meridian
-module: IM1               # One bay or [IM5, IM6] for the midpoint. Omit for boresight.
+module: IM6               # One bay or [IM5, IM6] for the midpoint. Omit for boresight.

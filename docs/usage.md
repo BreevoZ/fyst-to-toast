@@ -66,20 +66,31 @@ key FYST accepts for their scan type, with defaults:
 | Template | Scan |
 |---|---|
 | [ces.yaml](../examples/patches/ces.yaml) | Crossing CES: FYST computes the azimuth range from the field |
-| [ces_window.yaml](../examples/patches/ces_window.yaml) | CES over a fixed azimuth window (`scan_params: {az_min, az_max}`), observed with module IM1 |
-| [pong.yaml](../examples/patches/pong.yaml), [daisy.yaml](../examples/patches/daisy.yaml) | Patterns scanned where the field is on the sky |
+| [ces_window.yaml](../examples/patches/ces_window.yaml) | Deep56 CES over a fixed azimuth window (`scan_params: {az_min, az_max}`) with IM6 |
+| [pong.yaml](../examples/patches/pong.yaml) | Orion A field T rising, 0.5 deg/s on sky, 0.25° spacing |
+| [daisy.yaml](../examples/patches/daisy.yaml) | FYST's Orion Nebula Daisy, 0.5° radius, 0.2° turn radius, 0.3 deg/s on sky |
+
+All three CES templates use the azimuth coordinate rate `0.75 / cos(50°) ≈ 1.1668`
+deg/s for 0.75 deg/s on the sky. In both Deep56 examples, 50° is the elevation of
+the example bay IM6 (planned 280 GHz position). The boresight is at about 51.66°.
+
+The `daisy` and `pong` shortcuts start at 2027-04-28 15:58 UTC as Orion rises.
+Both keep the boresight below 60° and produce two science blocks. Daisy scans
+for 5353.002 s and Pong fits 11 full cycles (5280 s). To use the same window
+with a copy of the YAML, run
 
 ```bash
-cp examples/patches/pong.yaml my_patch.yaml   # edit the field and scan parameters
-patch-to-ecsv --patch-file my_patch.yaml --start 2026-03-15T01:00:00
+cp examples/patches/pong.yaml my_patch.yaml
+patch-to-ecsv --patch-file my_patch.yaml --start 2027-04-28T15:58:00 --duration-s 5400
 ```
 
 - In a source checkout, use a shortcut (`ces`, `daisy`, `pong`) or supply your own YAML.
   Wheel installs require `--patch-file PATH --start UTC`. All custom patch files need
-  `--start`. The scheduling window is 10800 s unless `--duration-s` is given.
+  `--start`. The default window is 5400 s for the `daisy` and `pong` shortcuts and
+  10800 s for `ces` and all `--patch-file` inputs. Use `--duration-s` to override it.
 - The CLI is science-only by default: calibration durations are 0, but slews and settle
   time remain. `--with-calibrations` uses FYST's default calibrations.
-- Use `module: IM1` for one Prime-Cam bay (`IM0`..`IM6`) or `module: [IM5, IM6]` for
+- Use `module: IM6` for one Prime-Cam bay (`IM0`..`IM6`) or `module: [IM5, IM6]` for
   the midpoint of exactly two distinct bays. FYST centres the scan there, and CES
   `elevation` applies to that point. The old ring labels `i1`..`i6` are refused.
 - Sampling uses `scan_params.timestep` (0.1 s in the templates, FYST's default when unset);
@@ -98,11 +109,15 @@ from astropy.utils import iers
 from fyst_trajectories.overhead import ObservingPatch
 from fyst_to_toast.generate import generate_trajectory, science_only_overhead
 iers.conf.auto_download = False
-patch = ObservingPatch(name="my Pong", ra_center=185, dec_center=-35,
-                      width=1.2, height=1.0, scan_type="pong", velocity=0.3)
-with solar_system_ephemeris.set("builtin"):
-    report = generate_trajectory(patch, "output/my_patch", start="2026-03-15T04:00:00",
-                                 duration_s=1800, overhead_model=science_only_overhead())
+patch = ObservingPatch(
+    name="Orion A field T", ra_center=84.63, dec_center=-7.03,
+    width=4.63, height=5.50, scan_type="pong", velocity=0.5,
+    scan_params={"spacing": 0.25, "num_terms": 4, "angle": 0.0, "timestep": 0.1},
+)
+# Use the bundled IERS predictions offline, as the CLI does.
+with iers.conf.set_temp("auto_max_age", None), solar_system_ephemeris.set("builtin"):
+    report = generate_trajectory(patch, "output/my_patch", start="2027-04-28T15:58:00",
+                                 duration_s=5400, overhead_model=science_only_overhead())
 ```
 
 ## Replaying a window: `window-ces-to-ecsv`
@@ -120,7 +135,7 @@ save-trajectory-h5 "$RUN_DIR/fyst_trajectory.ecsv"
 
 The [template](../examples/windows/deep56_e50_rising.yaml) has the required `az_window`,
 `elevation`, `velocity` and the optional `az_accel`, `timestep`, `module`, `field`.
-Use `module: IM1` for one bay or `module: [IM5, IM6]` for the midpoint of two distinct bays.
+Use `module: IM6` for one bay or `module: [IM5, IM6]` for the midpoint of two distinct bays.
 `field` only feeds FYST's drift warnings. `--max-block-s S` splits the scan into equal
 consecutive blocks of at most S seconds, one H5 file and one TOAST Observation each.
 The schedule records the scan, so FYST's `schedule_to_trajectories` rebuilds it sample
@@ -194,7 +209,7 @@ attaches a TOAST `SimWeather` to each block, as SimGround does.
 | Example | Purpose |
 |---|---|
 | [simfyst_from_h5.py](../examples/simfyst_from_h5.py) | Load one H5 block and save the Observation |
-| [pipeline_walkthrough.py](../examples/pipeline_walkthrough.py) | Step through generation, H5, loading and roll geometry, with a GIF |
+| [pipeline_walkthrough.py](../examples/pipeline_walkthrough.py) | Step through generation, H5, loading and roll geometry, with a GIF. The default Daisy window is 6000 s to fit calibrations and two science blocks. |
 | [downstream_maps.py](../examples/downstream_maps.py) | TOAST sky, noise and binned maps; `ces --compare-simground` compares with SimGround |
 
 [Tools](../tools/README.md) browse ECSV/H5 files; [fixtures](../data/README.md) are small sample H5 files.

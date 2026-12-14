@@ -169,9 +169,10 @@ def check_h5_to_simfyst(tmp_path, report, block_count):
 def test_split_deep56_window(tmp_path):
     from fyst_trajectories.planning import FieldRegion
 
+    # Match the Deep56 IM6 example. Its 0.75 deg/s sky rate fits 585 sweeps.
     inputs = {
-        "duration_s": 14400, "field": FieldRegion(20, -3, 60, 14),
-        "detector_offset": get_primecam_offset("IM1"), "detector_label": "IM1", "sample_rate_hz": 10,
+        "duration_s": 14400, "field": FieldRegion(20, -3, 60, 14), "velocity": 1.1668,
+        "detector_offset": get_primecam_offset("IM6"), "detector_label": "IM6", "sample_rate_hz": 10,
     }
     whole = tmp_path / "whole"
     generate(whole, **inputs)
@@ -180,11 +181,12 @@ def test_split_deep56_window(tmp_path):
     report = generate(folder, max_block_s=3600, **inputs)
     timeline = read_timeline(folder / "schedule.ecsv")
     samples = QTable.read(folder / "fyst_trajectory.ecsv")
-    assert report["computed_params"]["duration"] == 14390
+    assert report["computed_params"]["n_scans"] == 585
+    assert report["computed_params"]["duration"] == 14398.475468220775
     assert len(timeline.blocks) == 4
     assert samples.meta["generation"] == {**reference.meta["generation"], "max_block_s": 3600}
     assert samples.meta["generation"]["field"] == asdict(inputs["field"])
-    assert len(samples) == len(reference) == report["total_science_samples"] == 143901
+    assert len(samples) == len(reference) == report["total_science_samples"] == 143986
     # Only the subscan ID and the block-local clock change on splitting.
     for name in set(reference.colnames) - {"subscan_index", "block_time_s"}:
         np.testing.assert_array_equal(samples[name], reference[name])
@@ -193,7 +195,9 @@ def test_split_deep56_window(tmp_path):
     first = 0
     for i, ((block, scan), meta) in enumerate(zip(pairs, report["science_blocks"], strict=True)):
         assert (block.scan_index, block.subscan_index) == (0, i)
-        assert block.duration == pytest.approx(3597.5, abs=1e-9)
+        # ECSV rounds shared edges to milliseconds, leaving the last block 1 ms shorter.
+        expected_s = 3599.619 if i < 3 else 3599.618
+        assert block.duration == pytest.approx(expected_s, abs=1e-9, rel=0)
         if i:
             assert block.t_start == pairs[i - 1][0].t_stop
         trajectory = scan.trajectory

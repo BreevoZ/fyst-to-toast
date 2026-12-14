@@ -911,10 +911,14 @@ def test_generated_schedule_multiple_blocks(data, tmp_path, quickstart):
     from astropy.table import QTable
     from fyst_to_toast.generate import generate_trajectory
 
-    with solar_system_ephemeris.set("builtin"):
+    # As in the walkthrough, allow two Orion Nebula blocks after FYST's calibrations.
+    with (
+        iers.earth_orientation_table.set(iers.IERS_A.open(iers.IERS_A_FILE)),
+        solar_system_ephemeris.set("builtin"),
+    ):
         report = generate_trajectory(
             quickstart.example_patch("daisy"),
-            tmp_path, start=quickstart.DEFAULT_START["daisy"], duration_s=5400,
+            tmp_path, start=quickstart.DEFAULT_START["daisy"], duration_s=6000,
         )
         assert report["status"] == "complete"
         source = tmp_path / "fyst_trajectory.ecsv"

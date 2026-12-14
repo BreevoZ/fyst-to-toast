@@ -18,7 +18,7 @@ YAML keys (see examples/windows/):
   velocity: DEG/S     required, azimuth coordinate rate; sky speed = v*cos(El)
   az_accel: DEG/S^2   optional, default 1.0
   timestep: S         optional, FYST default; --sample-rate HZ overrides it
-  module: IM1         optional, one Prime-Cam bay or [IM5, IM6] for their midpoint
+  module: IM6         optional, one Prime-Cam bay or [IM5, IM6] for their midpoint
   field:              optional, used only for FYST drift warnings; all in deg
     ra_center: RA
     dec_center: DEC

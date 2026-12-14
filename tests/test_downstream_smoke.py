@@ -61,10 +61,10 @@ def test_multi_block_downstream(mode, noise, tmp_path):
                 # need not be the patch center. This fixture is also from a
                 # legacy FYST 0.8.0 run, not today's generate.py configuration.
                 continue
-            # Daisy: half-diagonal of 2x2 deg patch + half focalplane width +
-            # HEALPix pixel radius. The 39.8 s fixture is only part of a scan.
+            # The 39.8 s Daisy fixture still uses the original 2x2 deg field.
+            # Allow its half-diagonal, half the focalplane width and the HEALPix pixel radius.
             tolerance = np.sqrt(2) + 0.2 + np.rad2deg(walk.hp.max_pixrad(nside))
-            assert walk.separation(row["center_deg"], walk.PATCHES["daisy"]) < tolerance
+            assert walk.separation(row["center_deg"], (180.0, -30.0)) < tolerance
     finally:
         data.clear()
 
