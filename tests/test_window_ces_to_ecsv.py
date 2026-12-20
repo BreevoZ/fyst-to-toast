@@ -10,6 +10,7 @@ import json
 import math
 from pathlib import Path
 import sys
+import warnings
 
 import pytest
 from astropy.coordinates import solar_system_ephemeris
@@ -92,6 +93,7 @@ def reject(window_cli, required, tmp_path, monkeypatch, capsys):
         for message in messages:
             assert message in stderr
         assert not folder.exists()
+        return stderr
     return run
 
 
@@ -226,7 +228,8 @@ def test_cli_rejects_unsupported_speed(window_file, captured, reject, key):
     data = yaml.safe_load(window_file.read_text())
     data[key] = data.pop("onsky_velocity")
     window_file.write_text(yaml.safe_dump(data))
-    reject(messages=(str(window_file), f"Unsupported YAML key {key!r}. Use onsky_velocity (on-sky deg/s)."))
+    reject(messages=("usage: window-ces-to-ecsv", str(window_file),
+                     f"Unsupported YAML key {key!r}. Use onsky_velocity (on-sky deg/s)."))
     assert not captured
 
 
@@ -391,6 +394,79 @@ def test_cli_bad_iers_file(window_cli, required, captured, tmp_path, monkeypatch
 def test_cli_reversed_window(window_file, reject):
     window_file.write_text("az_window: [76, 50]\nelevation: 50\nonsky_velocity: 1\n")
     reject(messages=(str(window_file), "az_hi > az_lo"))
+
+
+@pytest.mark.parametrize("speed,accel,reason", [
+    (2.0, 1.0, "azimuth velocity 3.11 > 3.0 deg/s"),
+    (0.75, 4.5, "azimuth acceleration 6.75 > 6.0 deg/s^2"),
+])
+def test_window_cli_go_tcs_refusal(window_file, reject, speed, accel, reason):
+    data = yaml.safe_load(window_file.read_text())
+    data.update(onsky_velocity=speed, az_accel=accel)
+    window_file.write_text(yaml.safe_dump(data))
+    assert reject() == (
+        f"window-ces-to-ecsv: error: exceeds the Go TCS limit: {reason}. "
+        "Lower onsky_velocity or az_accel.\n"
+    )
+
+
+def test_window_cli_debug_refusal_keeps_both_readings(window_file, reject):
+    window_file.write_text("az_window: [50, 76]\nelevation: 50\nonsky_velocity: 2.0\n")
+    stderr = reject("--debug", messages=("azimuth velocity from the positions",
+                                         "azimuth velocity in the velocity column"))
+    assert stderr.startswith("window-ces-to-ecsv: error: Trajectory exceeds the Go TCS rate limits")
+    assert stderr.endswith("to_arrays returns the samples of any trajectory for analysis.\n")
+    assert len(stderr.splitlines()) == 1
+
+
+def test_window_cli_refusal_keeps_peaks_and_other_warnings(reject, monkeypatch):
+    from fyst_trajectories.exceptions import (
+        AccelerationLimitWarning, DynamicsBreach, PointingWarning,
+        TrajectoryDynamicsError, VelocityLimitWarning,
+    )
+
+    def refuse(*args, **kwargs):
+        warnings.warn("fast", VelocityLimitWarning)
+        warnings.warn("high elevation", PointingWarning)
+        warnings.warn("turnaround", AccelerationLimitWarning)
+        warnings.warn("high elevation", PointingWarning)
+        raise TrajectoryDynamicsError("full reason", breaches=[
+            DynamicsBreach("azimuth", "velocity", "positions", 3.1, 3.0),
+            DynamicsBreach("azimuth", "velocity", "velocity_column", 3.456, 3.0),
+            DynamicsBreach("elevation", "velocity", "positions", 1.689, 1.5),
+            DynamicsBreach("azimuth", "acceleration", "positions", 6.456, 6.0),
+            DynamicsBreach("azimuth", "acceleration", "turnaround", 6.3, 6.0),
+        ])
+
+    monkeypatch.setattr("fyst_to_toast.generate.generate_window_ces", refuse)
+    with warnings.catch_warnings():
+        warnings.simplefilter("always")
+        assert reject() == (
+            "PointingWarning: high elevation\n"
+            "window-ces-to-ecsv: error: exceeds the Go TCS limit: "
+            "azimuth velocity 3.46 > 3.0 deg/s; elevation velocity 1.69 > 1.5 deg/s; "
+            "azimuth acceleration 6.46 > 6.0 deg/s^2. Lower onsky_velocity or az_accel.\n"
+        )
+
+
+@pytest.mark.parametrize("elevation,speed,accel", [(50, 1.928, 3.999), (70, 0.75, 1.0)])
+def test_window_cli_within_limits(window_cli, required, window_file, tmp_path, monkeypatch,
+                                  capsys, elevation, speed, accel):
+    data = yaml.safe_load(window_file.read_text())
+    data.update(elevation=elevation, onsky_velocity=speed, az_accel=accel)
+    window_file.write_text(yaml.safe_dump(data))
+    folder = tmp_path / "generated"
+    monkeypatch.setattr(sys, "argv", ["window-ces-to-ecsv", *required, "--output-dir", str(folder)])
+    window_cli.main()
+    console = capsys.readouterr()
+    assert console.out.startswith("complete | 1 science block")
+    if elevation == 70:
+        assert console.err.startswith("PointingWarning: High elevation")
+        assert "LimitWarning" not in console.err
+    else:
+        assert console.err == ""
+    assert (folder / "schedule.ecsv").exists()
+    assert len(QTable.read(folder / "fyst_trajectory.ecsv")) > 0
 
 
 def test_cli_september_offline(window_cli, required, window_file, tmp_path, monkeypatch):

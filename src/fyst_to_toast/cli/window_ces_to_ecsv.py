@@ -38,6 +38,7 @@ from tempfile import gettempdir
 
 from ._common import (
     checkout_root, configure_serial, finish_generation, generation_warnings, read_yaml_input,
+    runtime_error,
 )
 
 
@@ -115,6 +116,20 @@ def load_window(path):
         raise ValueError(f"Cannot load window {path}: {error}") from error
 
 
+def _dynamics_summary(breaches):
+    """Combine readings from positions and velocity columns for the same limit."""
+    peaks = {}
+    for breach in breaches:
+        key = (breach.axis, breach.quantity)
+        if key not in peaks or breach.peak > peaks[key].peak:
+            peaks[key] = breach
+    readings = []
+    for breach in peaks.values():
+        unit = "deg/s" if breach.quantity == "velocity" else "deg/s^2"
+        readings.append(f"{breach.axis} {breach.quantity} {breach.peak:.3g} > {breach.limit} {unit}")
+    return f"exceeds the Go TCS limit: {'; '.join(readings)}. Lower onsky_velocity or az_accel."
+
+
 def main():
     configure_serial()
     parser = argparse.ArgumentParser(
@@ -165,7 +180,7 @@ def main():
         args.output_dir.expanduser().resolve()
         if args.output_dir else (REPO or Path.cwd()) / "output/generated" / window_path.stem
     )
-    from fyst_to_toast.generate import OUTPUT_NAMES, generate_window_ces
+    from fyst_to_toast.generate import OUTPUT_NAMES, generate_window_ces, is_dynamics_error
 
     outputs = [folder / name for name in OUTPUT_NAMES]
     if not args.overwrite and any(path.exists() for path in outputs):
@@ -205,6 +220,8 @@ def main():
                 iers_file=iers_path, overwrite=args.overwrite, debug=args.debug,
             )
     except (ValueError, TypeError, OSError) as error:
+        if is_dynamics_error(error):
+            runtime_error(parser, str(error) if args.debug else _dynamics_summary(error.breaches))
         parser.error(f"Window {window_path}: {error}")
     finish_generation(report, folder, debug=args.debug)
 

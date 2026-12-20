@@ -45,6 +45,7 @@ from tempfile import gettempdir
 
 from ._common import (
     checkout_root, configure_serial, finish_generation, generation_warnings, read_yaml_input,
+    runtime_error,
 )
 
 
@@ -224,10 +225,13 @@ def main():
     except ValueError as error:
         # FYST uses plain ValueError for these two scheduler refusals.
         message = str(error)
-        if message.startswith("constant-elevation patches whose scan can never be run: "):
-            parser.error(f"{message}\nHint: lower onsky_velocity or az_accel.")
+        prefix = "constant-elevation patches whose scan can never be run: "
+        if message.startswith(prefix):
+            if not args.debug:
+                message = message.removeprefix(prefix)
+            runtime_error(parser, f"{message}. Lower onsky_velocity or az_accel.")
         if message.startswith("patches whose sample interval is under the Go TCS /path minimum of "):
-            parser.error(message)
+            runtime_error(parser, message)
         raise
     finish_generation(report, folder, debug=args.debug)
 

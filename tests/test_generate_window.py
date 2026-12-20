@@ -57,6 +57,35 @@ def test_window_requires_exactly_one_speed(tmp_path, speeds):
     assert not folder.exists()
 
 
+@pytest.mark.parametrize("speed,accel,source", [
+    (2.0, 1.0, "velocity_column"),
+    # At 10 Hz the sampled acceleration is below 6, but 1.5 x 4.5 exceeds it.
+    (0.75, 4.5, "turnaround"),
+])
+def test_window_refuses_like_path_writer(tmp_path, speed, accel, source):
+    from fyst_trajectories import TrajectoryDynamicsError, get_fyst_site, to_path_format
+    from fyst_trajectories.exceptions import PointingWarning
+    from fyst_trajectories.planning import plan_constant_el_scan
+
+    folder = tmp_path / "output"
+    with warnings.catch_warnings():
+        # Refusal must work even when callers silence all planner advisories.
+        warnings.simplefilter("ignore", PointingWarning)
+        scan = plan_constant_el_scan(
+            None, site=get_fyst_site(), az_window=(50, 76), elevation=50, start_time=Time(START),
+            duration=120, onsky_velocity=speed, az_accel=accel, timestep=0.1,
+        )
+        with pytest.raises(TrajectoryDynamicsError) as writer:
+            to_path_format(scan.trajectory)
+        with pytest.raises(TrajectoryDynamicsError) as exported:
+            generate(folder, onsky_velocity=speed, az_accel=accel, sample_rate_hz=10,
+                     max_block_s=30, debug=True)
+    assert any(b.source == source for b in writer.value.breaches)
+    assert exported.value.breaches == writer.value.breaches
+    assert str(exported.value) == str(writer.value)
+    assert not folder.exists()
+
+
 def test_window_equivalent_speeds(tmp_path):
     offset = get_primecam_offset("IM6")
     sky = generate(tmp_path / "sky", onsky_velocity=0.75, detector_offset=offset)
@@ -339,12 +368,16 @@ def test_existing_output_refused(tmp_path, name):
 
 
 def test_overwrite_preserves_other_files_and_failed_plan(tmp_path):
+    from fyst_trajectories import TrajectoryDynamicsError, VelocityLimitWarning
+
     report = generate(tmp_path, debug=True)
     before = {name: (tmp_path / name).read_bytes() for name in OUTPUTS}
     other = tmp_path / "unrelated.h5"
     other.write_bytes(b"keep")
     with pytest.raises(ValueError, match="az_window"):
         generate(tmp_path, az_window=(76, 50), overwrite=True)
+    with pytest.warns(VelocityLimitWarning), pytest.raises(TrajectoryDynamicsError):
+        generate(tmp_path, onsky_velocity=2.0, overwrite=True)
     assert before == {name: (tmp_path / name).read_bytes() for name in OUTPUTS}
     assert generate(tmp_path, overwrite=True, debug=True) == report
     assert before == {name: (tmp_path / name).read_bytes() for name in OUTPUTS}

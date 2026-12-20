@@ -147,9 +147,71 @@ def test_cli_no_science(quickstart, tmp_path, monkeypatch, debug):
         assert {p.name for p in folder.iterdir()} == {"full_timeline.ecsv", "report.json"}
         assert json.loads((folder / "report.json").read_text())["status"] == "no_science"
     else:
-        assert "No science was scheduled" in str(error.value.code)
-        assert "--debug" in str(error.value.code)
+        assert error.value.code == (
+            "No science was scheduled. Use --debug to save full_timeline.ecsv and report.json."
+        )
         assert not folder.exists()
+
+
+@pytest.mark.parametrize("debug", [False, True])
+@pytest.mark.parametrize("speed,start,duration", [
+    (1.0, "15:58", "360"), (0.88, "17:15", "720"),
+], ids=["no-science", "partial"])
+def test_cli_scheduler_refusals(quickstart, tmp_path, monkeypatch, capsys, speed, start, duration, debug):
+    patch = yaml.safe_load((quickstart.PATCH_DIR / "pong.yaml").read_text())
+    patch["onsky_velocity"] = speed
+    path = tmp_path / "orion.yaml"
+    path.write_text(yaml.safe_dump(patch))
+    folder = tmp_path / "output"
+    argv = ["patch-to-ecsv", "--patch-file", str(path), "--start", f"2027-04-28T{start}:00",
+            "--duration-s", duration, "--output-dir", str(folder)]
+    monkeypatch.setattr(sys, "argv", argv + (["--debug"] if debug else []))
+    if speed == 1.0:
+        with pytest.raises(SystemExit) as error:
+            quickstart.main()
+        message = str(error.value.code)
+        assert "idle row" not in message and "usage:" not in message
+        if debug:
+            assert "unplannable: FYST could not build an executable scan, 30 s" in message
+            assert str(folder / "report.json") in message
+        else:
+            assert message == (
+                "No science scheduled: FYST refused the scans "
+                "(axis_dynamics: an axis would exceed a Go TCS limit, 90 s; unplannable, 30 s).\n"
+                "Lower onsky_velocity, Pong spacing or az_accel. Use --debug for the full timeline."
+            )
+        assert folder.exists() == debug
+    else:
+        quickstart.main()
+        if not debug:
+            summary, refusals = capsys.readouterr().out.splitlines()
+            assert summary.startswith("complete | 1 science block")
+            assert refusals == "FYST refused 150 s of scans: axis_dynamics (an axis would exceed a Go TCS limit)."
+        assert (folder / "fyst_trajectory.ecsv").is_file()
+    if debug:
+        report = json.loads((folder / "report.json").read_text())
+        rows = report["scheduler_refusals"]
+        assert rows[0]["reason"] == "axis_dynamics"
+        assert rows[0]["idle_rows"] == (3 if speed == 1.0 else 5)
+        assert rows[0]["duration_s"] == (90 if speed == 1.0 else 150)
+    else:
+        assert not (folder / "report.json").exists()
+
+
+def test_refusal_rounding_only_affects_display(tmp_path, capsys):
+    from fyst_to_toast.cli._common import finish_generation
+
+    refusal = {"reason": "new_label", "description": None, "idle_rows": 2, "duration_s": 31.625}
+    report = {"status": "no_science", "scheduler_refusals": [refusal]}
+    with pytest.raises(SystemExit) as error:
+        finish_generation(report, tmp_path, debug=False)
+    assert "(new_label, 32 s)" in str(error.value.code)
+    report.update(status="complete", science_blocks=[{"start_s": 1, "stop_s": 2}])
+    finish_generation(report, tmp_path, debug=False)
+    assert capsys.readouterr().out.splitlines()[-1] == "FYST refused 32 s of scans: new_label."
+    finish_generation(report, tmp_path, debug=True)
+    saved = json.loads((tmp_path / "report.json").read_text())["scheduler_refusals"]
+    assert saved[0]["duration_s"] == 31.625 and saved[0]["idle_rows"] == 2
 
 
 def test_cli_default_summary_and_warnings(quickstart, custom_patch_file, tmp_path, monkeypatch, capsys):
@@ -177,35 +239,37 @@ def test_cli_reports_go_tcs_rate_limit(quickstart, tmp_path, monkeypatch, capsys
         quickstart.main()
     assert error.value.code == 2
     stderr = capsys.readouterr().err
-    assert stderr.endswith(
-        "error: patches whose sample interval is under the Go TCS /path minimum of 0.05 s: "
+    assert stderr == (
+        "patch-to-ecsv: error: patches whose sample interval is under the Go TCS /path minimum of 0.05 s: "
         "native CES (timestep 0.04 s)\n"
     )
-    assert "Traceback" not in stderr
 
 
+@pytest.mark.parametrize("debug", [False, True])
 @pytest.mark.parametrize("key,value,quantity", [
     ("onsky_velocity", 2.0, "velocity"), ("az_accel", 5.0, "acceleration"),
 ])
-def test_cli_reports_too_fast_ces(quickstart, tmp_path, monkeypatch, capsys, key, value, quantity):
+def test_cli_reports_too_fast_ces(quickstart, tmp_path, monkeypatch, capsys, key, value, quantity, debug):
     data = yaml.safe_load((quickstart.PATCH_DIR / "ces.yaml").read_text())
     target = data["scan_params"] if key == "az_accel" else data
     target[key] = value
     path = tmp_path / "too_fast.yaml"
     path.write_text(yaml.safe_dump(data))
     folder = tmp_path / "generated"
-    monkeypatch.setattr(sys, "argv", [
+    argv = [
         "patch-to-ecsv", "--patch-file", str(path), "--start", quickstart.DEFAULT_START["ces"],
         "--output-dir", str(folder),
-    ])
+    ]
+    monkeypatch.setattr(sys, "argv", argv + (["--debug"] if debug else []))
     with pytest.raises(SystemExit) as error:
         quickstart.main()
     assert error.value.code == 2
     stderr = capsys.readouterr().err
-    assert f"{data['name']}: {key} {value}" in stderr
+    prefix = "constant-elevation patches whose scan can never be run: " if debug else ""
+    assert stderr.startswith(f"patch-to-ecsv: error: {prefix}{data['name']}: {key} {value}")
     assert f"Go TCS azimuth {quantity} limit" in stderr
-    assert stderr.endswith("Hint: lower onsky_velocity or az_accel.\n")
-    assert "Traceback" not in stderr
+    assert stderr.endswith(". Lower onsky_velocity or az_accel.\n")
+    assert len(stderr.splitlines()) == 1
     assert not folder.exists()
 
 
@@ -314,7 +378,8 @@ def test_cli_requires_one_input_and_custom_start(quickstart, tmp_path, monkeypat
     with pytest.raises(SystemExit) as error:
         quickstart.main()
     assert error.value.code == 2
-    assert message in capsys.readouterr().err
+    stderr = capsys.readouterr().err
+    assert stderr.startswith("usage: patch-to-ecsv") and message in stderr
     assert not folder.exists()
 
 
@@ -333,6 +398,7 @@ def test_cli_rejects_non_sky_speed(quickstart, tmp_path, monkeypatch, capsys, ke
         quickstart.main()
     assert error.value.code == 2
     stderr = capsys.readouterr().err
+    assert stderr.startswith("usage: patch-to-ecsv")
     assert str(path) in stderr and repr(key) in stderr
     assert "onsky_velocity (on-sky deg/s)" in stderr
     assert not folder.exists()

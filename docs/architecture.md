@@ -57,6 +57,14 @@ status 2 before creating the output directory.
 The library has no example inputs. If the scheduler finds no science, the library
 returns a `no_science` report and the CLI exits with code 1. The default run writes
 nothing. Debug mode saves just the full timeline and report.
+
+For both complete and no-science runs, `generate_trajectory` adds
+`scheduler_refusals` only when idle blocks carry refusal labels. Each entry
+contains `reason`, `description`, `idle_rows` and `duration_s`. The bridge sums
+actual block durations. A retry normally takes one 30 s tick, but a final idle
+can cover the remaining window. Routine waits and unlabelled rows are excluded.
+Unknown labels retain their raw text with a null description.
+
 The Python API follows FYST: `overhead_model=None` uses FYST's default calibrations.
 Pass `science_only_overhead()` to zero all six calibration durations while retaining
 FYST's default settle time and min/max scan durations; slews and settling still consume time.
@@ -84,6 +92,12 @@ raise `ValueError`; non-patch inputs raise `TypeError`.
 `window-ces-to-ecsv` calls `generate_window_ces`, which uses the window form of
 `plan_constant_el_scan` without scheduler calibrations or slews. It writes one
 `TimelineBlock.from_window_scan` block by default, or splits the scan with `--max-block-s`.
+Before splitting or replacing outputs, the generator calls FYST's path-writer
+check on the complete trajectory. It checks both axes using sampled positions,
+commanded velocities and the `1.5 × az_accel` turnaround peak. A Go TCS breach
+raises `TrajectoryDynamicsError` and the CLI exits with status 2. The decision
+is independent of advisory warning filters.
+
 The CLI requires `--window-file PATH`,
 `--start UTC` and `--duration-s S`. The YAML mapping requires `az_window`, `elevation`
 and `onsky_velocity`. Optional keys are `az_accel` (default 1.0), `timestep`, `module`

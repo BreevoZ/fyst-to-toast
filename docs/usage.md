@@ -18,14 +18,20 @@ Use `--output-dir` to choose another location.
 | `window-ces-to-ecsv` | `schedule.ecsv`, `fyst_trajectory.ecsv` | `report.json` |
 | `save-trajectory-h5` | One `.h5` per block, `files.json` | `writer_report.json` |
 
-On success each command prints one line. The generators show status, block count,
+On success each command prints a summary. The generators show status, block count,
 total science seconds and output directory. The writer shows file and sample counts
 and the directory. Each distinct FYST warning appears on stderr, with counts in
 the report's `fyst_warnings` list. With `--debug`, the generators print the full
 JSON report and the writer prints per-file details.
 
-If FYST schedules no science, `patch-to-ecsv` exits with status 1 and writes nothing.
-Add `--debug` to save the timeline and report for that run.
+If FYST refuses some scans, `patch-to-ecsv` adds one line with the total time
+in whole seconds and the reasons. Routine waits are omitted. For `axis_dynamics`,
+lower `onsky_velocity`, adjust Pong spacing or lower `scan_params.az_accel`.
+
+If FYST schedules no science, `patch-to-ecsv` includes any refusals in the error,
+exits with status 1 and writes nothing by default. Add `--debug` to save the
+full timeline and report. When present, `scheduler_refusals` gives the duration
+and idle row count per reason. Several rows can be retries of one scan.
 
 Even a lone diagnostic file blocks a new run. Use a fresh directory or
 `--overwrite` to replace known outputs and remove stale diagnostics. Both generators
@@ -167,6 +173,10 @@ save-trajectory-h5 "$RUN_DIR/fyst_trajectory.ecsv"
 
 The [template](../examples/windows/deep56_e50_rising.yaml) requires `az_window`,
 `elevation` and `onsky_velocity`. Optional keys are `az_accel`, `timestep`, `module` and `field`.
+The CLI checks Go TCS speed and acceleration limits before splitting or writing.
+The peak at a turnaround is `1.5 × az_accel`. A breach exits with status 2
+and leaves outputs untouched. A high-elevation advisory alone allows export.
+
 Use `module: IM6` for one bay or `module: [IM5, IM6]` for the midpoint of two distinct bays.
 `field` only feeds FYST's drift warnings. `--max-block-s S` splits the scan into equal
 consecutive blocks of at most S seconds, one H5 file and one TOAST Observation each.

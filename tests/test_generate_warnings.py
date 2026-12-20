@@ -40,19 +40,27 @@ def _fast_pong(folder, *, debug=False):
     )
 
 
-def _fast_window(folder, *, debug=False):
-    # FYST 0.16 screens out over-limit Pong scans before replay. The window
-    # planner warns and exports. At 10 Hz the peak from two azimuth position
-    # gradients is 6.5272 deg/s^2, above the site's 6.0 deg/s^2 limit.
+def _high_window(folder, *, debug=False):
+    # At 70 degrees the high-elevation advisory applies, but the mount rate
+    # stays within limits, so the window still has a report and samples.
+    return generate.generate_window_ces(
+        folder, az_window=(50, 76), elevation=70, onsky_velocity=0.75,
+        start="2026-08-13T03:48:45.147", duration_s=120, sample_rate_hz=10, debug=debug,
+    )
+
+
+def _fast_window(folder):
+    # The 10 Hz position gradients peak at 6.5272 deg/s^2, above 6.0.
+    # A caller's error filter raises during planning, before the export check.
     return generate.generate_window_ces(
         folder, az_window=(50, 76), elevation=50, onsky_velocity=0.75, az_accel=5.0,
-        start="2026-08-13T03:48:45.147", duration_s=120, sample_rate_hz=10, debug=debug,
+        start="2026-08-13T03:48:45.147", duration_s=120, sample_rate_hz=10,
     )
 
 
 WARNING_CASES = [
     pytest.param(_fast_pong, PointingWarning, id="pong"),
-    pytest.param(_fast_window, AccelerationLimitWarning, id="window"),
+    pytest.param(_high_window, PointingWarning, id="high-window"),
 ]
 
 
@@ -92,7 +100,9 @@ def test_no_fyst_warnings_records_empty_list(tmp_path, quickstart, duration, sta
     assert json.loads((tmp_path / "report.json").read_text())["fyst_warnings"] == []
 
 
-@pytest.mark.parametrize("run,expected", WARNING_CASES)
+@pytest.mark.parametrize("run,expected", [
+    *WARNING_CASES, pytest.param(_fast_window, AccelerationLimitWarning, id="fast-window"),
+])
 def test_warning_error_filter_still_raises(tmp_path, run, expected):
     with warnings.catch_warnings():
         warnings.simplefilter("error", expected)

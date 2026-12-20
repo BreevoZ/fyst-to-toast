@@ -332,6 +332,35 @@ def test_build_nasmyth_roll(tmp_path, port, sign):
     assert samples.meta[schema.ROLL_NASMYTH_PORT_KEY] == port
 
 
+def test_scheduler_refusal_labels_and_durations():
+    from fyst_trajectories.overhead import DeferralReason, TimelineBlock
+    from fyst_to_toast.generate import _scheduler_refusals
+
+    start = Time("2026-01-01", scale="utc")
+
+    def idle(reason, seconds=30):
+        nonlocal start
+        row = TimelineBlock.idle(start, seconds, 50, 50, 0, reason=reason)
+        start = row.t_stop
+        return row
+
+    waiting = [None, "nothing_available", "script_waiting", "waiting_for_pass", "window_closed"]
+    rows = [idle(label) for label in waiting]
+    rows.append(SimpleNamespace(block_type="science", metadata={"reason": "sun_scan"}))
+    assert _scheduler_refusals(rows) == []
+    reasons = ["axis_dynamics", "sun_scan", "unplannable", "no_escape", "sun_point",
+               "sun_path", "no_wrap", "limits"]
+    rows.extend(idle(reason) for reason in reasons)
+    rows.append(idle(DeferralReason.AXIS_DYNAMICS, 7.125))
+    rows.append(idle("new_fyst_label", 2))
+    result = _scheduler_refusals(rows)
+    assert [item["reason"] for item in result] == [*reasons, "new_fyst_label"]
+    assert all(item["description"] for item in result[:-1])
+    assert result[0]["idle_rows"] == 2
+    assert result[0]["duration_s"] == 37.125
+    assert result[-1]["description"] is None
+
+
 @pytest.mark.parametrize("auto_download", [False, True])
 def test_report_records_actual_iers_configuration(auto_download, quickstart):
     from fyst_trajectories.overhead import OverheadModel

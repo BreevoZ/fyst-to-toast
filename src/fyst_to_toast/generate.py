@@ -37,6 +37,20 @@ def is_fyst_warning(category):
     return category.__module__.split(".", 1)[0] == "fyst_trajectories"
 
 
+def is_dynamics_error(error):
+    """Identify a Go TCS refusal without importing FYST in the CLI."""
+    from fyst_trajectories import TrajectoryDynamicsError
+
+    return isinstance(error, TrajectoryDynamicsError)
+
+
+def is_dynamics_warning(category):
+    """Identify the two planner warnings covered by a Go TCS refusal."""
+    from fyst_trajectories import AccelerationLimitWarning, VelocityLimitWarning
+
+    return issubclass(category, (AccelerationLimitWarning, VelocityLimitWarning))
+
+
 @contextmanager
 def _capture_fyst_warnings():
     """Record warnings that pass caller filters, forwarding their normal display."""
@@ -325,6 +339,43 @@ def _write_trajectory(samples, schedule, generation, offset, label, yaml_source)
     samples.write(schedule.with_name("fyst_trajectory.ecsv"), format="ascii.ecsv")
 
 
+def _scheduler_refusals(blocks):
+    """Group labelled idle time by reason. A retry can add another row for the same scan."""
+    from fyst_trajectories.overhead import BlockType, DeferralReason as Reason
+
+    waiting = {
+        Reason.OK, Reason.NOTHING_AVAILABLE, Reason.SCRIPT_WAITING,
+        Reason.WAITING_FOR_PASS, Reason.WINDOW_CLOSED,
+    }
+    descriptions = {
+        Reason.AXIS_DYNAMICS: "an axis would exceed a Go TCS limit",
+        Reason.SUN_SCAN: "the scan would enter the Sun exclusion zone",
+        Reason.UNPLANNABLE: "FYST could not build an executable scan",
+        Reason.NO_ESCAPE: "no safe escape from the Sun exclusion zone",
+        Reason.SUN_POINT: "the pointing would be too close to the Sun",
+        Reason.SUN_PATH: "the slew would enter the Sun exclusion zone",
+        Reason.NO_WRAP: "no reachable azimuth wrap",
+        Reason.LIMITS: "the target is outside the mount limits",
+        Reason.BELOW_BAND: "the target is below the elevation band",
+        Reason.ABOVE_BAND: "the target is above the elevation band",
+        Reason.CROSSING_TOO_SLOW: "the target crosses too slowly",
+        Reason.MOON: "the target is too close to the Moon",
+    }
+    durations = {}
+    for block in blocks:
+        if block.block_type != BlockType.IDLE:
+            continue
+        reason = block.metadata.get("reason")
+        if reason and reason not in waiting:
+            durations.setdefault(str(reason), []).append(block.duration)
+    # The scheduler clips ticks and can emit a single idle for the remaining window.
+    return [
+        {"reason": reason, "description": descriptions.get(reason),
+         "idle_rows": len(times), "duration_s": round(math.fsum(times), 6)}
+        for reason, times in durations.items()
+    ]
+
+
 def _initial_report(
     patch, label, timeline, start, duration_s, iers_path
 ):
@@ -378,6 +429,9 @@ def _initial_report(
         "flag_value_counts": {},
     }
 
+    refusals = _scheduler_refusals(timeline.blocks)
+    if refusals:
+        report["scheduler_refusals"] = refusals
     return report
 
 
@@ -413,6 +467,8 @@ def generate_trajectory(
     ``sample_rate_hz`` overrides the timestep on a copy, leaving ``patch``
     unchanged. If omitted, use the patch timestep or FYST's default.
     Optional ``detector_label`` records the module name in the report and schedule.
+    When the scheduler idles on a refusal, ``scheduler_refusals`` records idle
+    rows and elapsed seconds per reason, including on a no-science run.
     The CLI supplies ``yaml_source=(filename, sha256)`` for the trajectory header.
     """
     import numpy as np
@@ -566,6 +622,8 @@ def generate_window_ces(
     (mount azimuth rate), in deg/s. FYST converts between them. The report's
     ``planner_inputs`` retains the inputs and both speeds from FYST under
     ``computed_onsky_velocity`` and ``computed_az_velocity``.
+    A Go TCS rate breach raises FYST's ``TrajectoryDynamicsError`` before
+    splitting the scan or touching any outputs.
 
     ``start`` is an Astropy Time or UTC ISO string. FYST validates the planner
     inputs and rounds ``duration_s`` to whole scan legs; output bounds use the
@@ -596,6 +654,7 @@ def generate_window_ces(
         io as overhead_io,
     )
     from fyst_trajectories.planning import plan_constant_el_scan
+    from fyst_trajectories.trajectory_utils import _refuse_past_go_tcs_limits
 
     if (onsky_velocity is None) == (az_velocity is None):
         raise ValueError("Specify exactly one of onsky_velocity and az_velocity (deg/s).")
@@ -628,6 +687,9 @@ def generate_window_ces(
             duration=duration_s, site=site, start_time=start, az_accel=az_accel,
             detector_offset=detector_offset, **sampling,
         )
+        # FYST 0.16's path writers use the scheduler's _go_tcs_breaches here.
+        # The public position check misses commanded rates and turnaround peaks.
+        _refuse_past_go_tcs_limits(planned.trajectory)
         absolute = get_absolute_times(planned.trajectory)
         window = [float(value) for value in az_window]
         offset = asdict(detector_offset) if detector_offset is not None else None
