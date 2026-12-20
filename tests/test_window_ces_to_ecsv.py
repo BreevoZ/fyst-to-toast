@@ -7,6 +7,7 @@ for key in ("MPI_DISABLE", "OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS"):
 
 import hashlib
 import json
+import math
 from pathlib import Path
 import sys
 
@@ -36,7 +37,7 @@ def window_cli():
 @pytest.fixture
 def window_file(tmp_path):
     path = tmp_path / "custom_window.yaml"
-    path.write_text("az_window: [50, 76]\nelevation: 50\nvelocity: 1\n")
+    path.write_text("az_window: [50, 76]\nelevation: 50\nonsky_velocity: 1\n")
     return path
 
 
@@ -108,7 +109,7 @@ def test_cli_defaults(window_cli, required, window_file, captured, tmp_path, mon
     folder, kwargs = captured[0]
     assert folder == tmp_path / "output/generated" / window_file.stem
     assert kwargs["az_window"] == [50, 76]
-    assert kwargs["elevation"] == 50 and kwargs["velocity"] == 1
+    assert kwargs["elevation"] == 50 and kwargs["onsky_velocity"] == 1
     assert kwargs["duration_s"] == 120.0 and kwargs["az_accel"] == 1.0
     assert kwargs["start"].scale == "utc" and kwargs["start"].precision == 3
     assert kwargs["start"].isot == "2026-08-13T03:48:45.147"
@@ -141,7 +142,8 @@ def test_cli_template(window_cli, required, captured, tmp_path, monkeypatch, rat
     assert destination == folder
     assert kwargs["az_window"] == [50, 76]
     # Deep56 uses the planned 280 GHz bay at 0.75 deg/s on sky.
-    assert kwargs["elevation"] == 50 and kwargs["velocity"] == 1.1668
+    assert kwargs["elevation"] == 50 and kwargs["onsky_velocity"] == 0.75
+    assert "az_velocity" not in kwargs
     assert kwargs["az_accel"] == 1.0
     assert kwargs["sample_rate_hz"] == (10.0 if rate is None else rate)
     assert kwargs["detector_offset"] == get_primecam_offset("IM6")
@@ -209,12 +211,23 @@ def test_window_provenance_without_debug(window_cli, window_file, required, tmp_
     assert not (folder / "report.json").exists()
     generation = QTable.read(folder / "fyst_trajectory.ecsv").meta["generation"]
     assert generation == {
-        "az_window": [50, 76], "elevation": 50, "velocity": 1, "az_accel": 1,
+        "az_window": [50, 76], "elevation": 50, "az_accel": 1,
+        "onsky_velocity": 1, "az_velocity": None, "computed_onsky_velocity": 1,
+        "computed_az_velocity": pytest.approx(1 / math.cos(math.radians(50))),
         "start_utc": "2026-08-13T03:48:45.147", "duration_s": 120,
         "timestep": 0.2, "sample_rate_hz": 5, "field": None, "module": None,
         "input_file": window_file.name,
         "input_sha256": hashlib.sha256(window_file.read_bytes()).hexdigest(),
     }
+
+
+@pytest.mark.parametrize("key", ["velocity", "az_velocity"])
+def test_cli_rejects_unsupported_speed(window_file, captured, reject, key):
+    data = yaml.safe_load(window_file.read_text())
+    data[key] = data.pop("onsky_velocity")
+    window_file.write_text(yaml.safe_dump(data))
+    reject(messages=(str(window_file), f"Unsupported YAML key {key!r}. Use onsky_velocity (on-sky deg/s)."))
+    assert not captured
 
 
 def test_cli_bad_module(window_file, captured, reject):
@@ -251,9 +264,9 @@ def test_cli_required_arguments(required, reject, option):
     ("elevation", None, "elevation"),
     ("elevation", "50", "elevation"),
     ("elevation", float("nan"), "elevation"),
-    ("velocity", True, "velocity"),
-    ("velocity", [1], "velocity"),
-    ("velocity", 0, "velocity"),
+    ("onsky_velocity", True, "onsky_velocity"),
+    ("onsky_velocity", [1], "onsky_velocity"),
+    ("onsky_velocity", 0, "onsky_velocity"),
     ("az_accel", "1", "az_accel"),
     ("az_accel", -1, "az_accel"),
     ("timestep", False, "timestep"),
@@ -278,7 +291,7 @@ def test_cli_yaml_values(window_file, captured, reject, key, value, message):
 
 
 @pytest.mark.parametrize("scope,keys", [
-    ("scan", ("az_window", "elevation", "velocity")),
+    ("scan", ("az_window", "elevation", "onsky_velocity")),
     ("field", ("ra_center", "dec_center", "width", "height")),
 ])
 @pytest.mark.parametrize("kind", ["unknown", "missing"])
@@ -376,12 +389,12 @@ def test_cli_bad_iers_file(window_cli, required, captured, tmp_path, monkeypatch
 
 
 def test_cli_reversed_window(window_file, reject):
-    window_file.write_text("az_window: [76, 50]\nelevation: 50\nvelocity: 1\n")
+    window_file.write_text("az_window: [76, 50]\nelevation: 50\nonsky_velocity: 1\n")
     reject(messages=(str(window_file), "az_hi > az_lo"))
 
 
 def test_cli_september_offline(window_cli, required, window_file, tmp_path, monkeypatch):
-    window_file.write_text("az_window: [283, 309]\nelevation: 50\nvelocity: 1\ntimestep: 0.1\n")
+    window_file.write_text("az_window: [283, 309]\nelevation: 50\nonsky_velocity: 1\ntimestep: 0.1\n")
     folder = tmp_path / "generated"
     monkeypatch.setattr(sys, "argv", [
         "window-ces-to-ecsv", *required, "--start", "2026-09-11T06:32:37.457",

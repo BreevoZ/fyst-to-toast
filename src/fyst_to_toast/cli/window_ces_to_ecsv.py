@@ -12,10 +12,13 @@ Examples (from the repository root):
       --window-file examples/windows/deep56_e50_rising.yaml \
       --start 2026-08-13T03:48:45.147 --duration-s 14400
 
+Window YAML requires onsky_velocity (on-sky deg/s). FYST divides it by
+cos(elevation) to obtain the mount azimuth rate.
+
 YAML keys (see examples/windows/):
   az_window: [LO, HI]  required, deg
   elevation: DEG      required, deg
-  velocity: DEG/S     required, azimuth coordinate rate; sky speed = v*cos(El)
+  onsky_velocity: DEG/S  required, on-sky speed
   az_accel: DEG/S^2   optional, default 1.0
   timestep: S         optional, FYST default; --sample-rate HZ overrides it
   module: IM6         optional, one Prime-Cam bay or [IM5, IM6] for their midpoint
@@ -49,6 +52,10 @@ def load_window(path):
     def check_keys(data, required, optional=(), prefix=""):
         if not isinstance(data, Mapping):
             raise ValueError(f"{prefix or 'scan definition'} must be a YAML mapping")
+        if not prefix:
+            for key in ("velocity", "az_velocity"):
+                if key in data:
+                    raise ValueError(f"Unsupported YAML key {key!r}. Use onsky_velocity (on-sky deg/s).")
         unknown = data.keys() - set(required) - set(optional)
         missing = set(required) - data.keys()
         errors = []
@@ -72,7 +79,7 @@ def load_window(path):
     path = Path(path).expanduser()
     try:
         data, yaml_source = read_yaml_input(path)
-        check_keys(data, ("az_window", "elevation", "velocity"),
+        check_keys(data, ("az_window", "elevation", "onsky_velocity"),
                    ("az_accel", "timestep", "module", "field"))
         window = data["az_window"]
         if not isinstance(window, list) or len(window) != 2:
@@ -80,7 +87,7 @@ def load_window(path):
         for index, value in enumerate(window):
             number(value, f"az_window[{index}]")
         number(data["elevation"], "elevation")
-        number(data["velocity"], "velocity", positive=True)
+        number(data["onsky_velocity"], "onsky_velocity", positive=True)
         number(data.get("az_accel", 1.0), "az_accel", positive=True)
         if "timestep" in data:
             number(data["timestep"], "timestep", positive=True)
@@ -99,7 +106,7 @@ def load_window(path):
                 raise ValueError(f"field: {error}") from error
         return {
             "az_window": window, "elevation": data["elevation"],
-            "velocity": data["velocity"], "az_accel": data.get("az_accel", 1.0),
+            "onsky_velocity": data["onsky_velocity"], "az_accel": data.get("az_accel", 1.0),
             "sample_rate_hz": 1.0 / data["timestep"] if "timestep" in data else None,
             "detector_offset": offset, "detector_label": label, "field": field,
             "yaml_source": yaml_source,

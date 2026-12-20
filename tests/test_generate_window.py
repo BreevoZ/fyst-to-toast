@@ -40,9 +40,40 @@ def offline_geometry():
 
 
 def generate(folder, **kwargs):
-    inputs = dict(az_window=(50, 76), elevation=50, velocity=1, start=START, duration_s=120)
+    inputs = dict(az_window=(50, 76), elevation=50, start=START, duration_s=120)
+    if "onsky_velocity" not in kwargs:
+        inputs["az_velocity"] = 1
     inputs.update(kwargs)
     return generate_window_ces(folder, **inputs)
+
+
+@pytest.mark.parametrize("speeds", [{}, {"onsky_velocity": 0.75, "az_velocity": 1}])
+def test_window_requires_exactly_one_speed(tmp_path, speeds):
+    folder = tmp_path / "output"
+    with pytest.raises(ValueError, match="exactly one of onsky_velocity and az_velocity"):
+        generate_window_ces(
+            folder, az_window=(50, 76), elevation=50, start=START, duration_s=120, **speeds,
+        )
+    assert not folder.exists()
+
+
+def test_window_equivalent_speeds(tmp_path):
+    offset = get_primecam_offset("IM6")
+    sky = generate(tmp_path / "sky", onsky_velocity=0.75, detector_offset=offset)
+    rate = sky["computed_params"]["az_velocity"]
+    assert rate == pytest.approx(0.75 / np.cos(np.deg2rad(50)), rel=1e-14)
+    mount = generate(tmp_path / "mount", az_velocity=rate, detector_offset=offset)
+    for report, onsky, az in [(sky, 0.75, None), (mount, None, rate)]:
+        inputs = report["planner_inputs"]
+        assert inputs["onsky_velocity"] == onsky
+        assert inputs["az_velocity"] == az
+        assert inputs["computed_az_velocity"] == report["computed_params"]["az_velocity"] == rate
+        assert inputs["computed_onsky_velocity"] == report["computed_params"]["onsky_velocity"]
+        assert inputs["computed_onsky_velocity"] == pytest.approx(0.75)
+    reference = QTable.read(tmp_path / "sky" / "fyst_trajectory.ecsv")
+    samples = QTable.read(tmp_path / "mount" / "fyst_trajectory.ecsv")
+    for name in reference.colnames:
+        np.testing.assert_array_equal(samples[name], reference[name])
 
 
 @pytest.mark.parametrize("with_offset", [False, True])
@@ -172,7 +203,7 @@ def test_split_deep56_window(tmp_path):
 
     # Match the Deep56 IM6 example. Its 0.75 deg/s sky rate fits 585 sweeps.
     inputs = {
-        "duration_s": 14400, "field": FieldRegion(20, -3, 60, 14), "velocity": 1.1668,
+        "duration_s": 14400, "field": FieldRegion(20, -3, 60, 14), "onsky_velocity": 0.75,
         "detector_offset": get_primecam_offset("IM6"), "detector_label": "IM6", "sample_rate_hz": 10,
     }
     whole = tmp_path / "whole"
@@ -183,7 +214,7 @@ def test_split_deep56_window(tmp_path):
     timeline = read_timeline(folder / "schedule.ecsv")
     samples = QTable.read(folder / "fyst_trajectory.ecsv")
     assert report["computed_params"]["n_scans"] == 585
-    assert report["computed_params"]["duration"] == 14398.475468220775
+    assert report["computed_params"]["duration"] == pytest.approx(14398.546796772738, abs=1e-9, rel=0)
     assert len(timeline.blocks) == 4
     assert samples.meta["generation"] == {**reference.meta["generation"], "max_block_s": 3600}
     assert samples.meta["generation"]["field"] == asdict(inputs["field"])
@@ -196,8 +227,8 @@ def test_split_deep56_window(tmp_path):
     first = 0
     for i, ((block, scan), meta) in enumerate(zip(pairs, report["science_blocks"], strict=True)):
         assert (block.scan_index, block.subscan_index) == (0, i)
-        # ECSV rounds shared edges to milliseconds, leaving the last block 1 ms shorter.
-        expected_s = 3599.619 if i < 3 else 3599.618
+        # ECSV rounds shared edges to milliseconds, leaving the second block 1 ms shorter.
+        expected_s = 3599.636 if i == 1 else 3599.637
         assert block.duration == pytest.approx(expected_s, abs=1e-9, rel=0)
         if i:
             assert block.t_start == pairs[i - 1][0].t_stop
@@ -206,7 +237,12 @@ def test_split_deep56_window(tmp_path):
         assert (meta["first"], meta["last"]) == (first, last)
         chunk = samples[first:last]
         np.testing.assert_array_equal(chunk["subscan_index"], i)
-        np.testing.assert_array_equal(chunk["unix_time"].value, get_absolute_times(trajectory).unix)
+        # The export keeps the whole-scan clock exactly (checked above).
+        # Re-adding a slice's zero-based times can round Unix seconds by one ULP.
+        clock = reference["block_time"].value[first:last]
+        assert trajectory.start_time.unix == chunk["unix_time"].value[0]
+        np.testing.assert_array_equal(trajectory.times, clock - clock[0])
+        np.testing.assert_array_max_ulp(chunk["unix_time"].value, get_absolute_times(trajectory).unix, maxulp=1)
         for column, native in [("block_time", "times"), ("az", "az"), ("el", "el"),
                                ("az_velocity", "az_vel"), ("el_velocity", "el_vel"), ("scan_flag", "scan_flag")]:
             np.testing.assert_array_equal(chunk[column].value, getattr(trajectory, native))
@@ -277,7 +313,11 @@ def test_planner_inputs_warnings_and_iers(tmp_path, monkeypatch, rate):
         report = generate(tmp_path / "output", field=field, sample_rate_hz=rate, iers_file=iers_file)
     passed_field, kwargs = calls[0]
     assert passed_field is field
-    assert set(kwargs) == {"az_window", "elevation", "velocity", "duration", "site", "start_time", "az_accel", "detector_offset"} | ({"timestep"} if rate is not None else set())
+    assert set(kwargs) == {
+        "az_window", "elevation", "onsky_velocity", "az_velocity", "duration", "site",
+        "start_time", "az_accel", "detector_offset",
+    } | ({"timestep"} if rate is not None else set())
+    assert kwargs["az_velocity"] == 1 and kwargs["onsky_velocity"] is None
     assert kwargs["start_time"].precision == 3
     if rate is not None:
         assert kwargs["timestep"] == 1 / rate
@@ -341,10 +381,10 @@ def test_missing_iers_creates_no_output(tmp_path):
     assert not folder.exists()
 
 
-@pytest.mark.parametrize("module,velocity", [(None, 1), ("IM1", 1), (None, 3)])
-def test_window_schedule_replays_exported_samples(tmp_path, module, velocity):
+@pytest.mark.parametrize("module,az_velocity", [(None, 1), ("IM1", 1), (None, 3)])
+def test_window_schedule_replays_exported_samples(tmp_path, module, az_velocity):
     offset = get_primecam_offset(module) if module else None
-    report = generate(tmp_path, duration_s=100, velocity=velocity, detector_offset=offset, sample_rate_hz=10)
+    report = generate(tmp_path, duration_s=100, az_velocity=az_velocity, detector_offset=offset, sample_rate_hz=10)
     samples = QTable.read(tmp_path / "fyst_trajectory.ecsv")
     timeline = read_timeline(tmp_path / "schedule.ecsv")
     block, = timeline.blocks
@@ -360,5 +400,5 @@ def test_window_schedule_replays_exported_samples(tmp_path, module, velocity):
     np.testing.assert_array_equal(trajectory.scan_flag, samples["scan_flag"])
     assert report["first_sample_utc"] == absolute[0].utc.isot
     assert report["last_sample_utc"] == absolute[-1].utc.isot
-    if velocity == 3:
+    if az_velocity == 3:
         assert 0 < abs((block.t_stop - absolute[-1]).to_value(u.ms)) <= 0.5

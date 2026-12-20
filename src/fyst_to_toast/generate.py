@@ -545,9 +545,10 @@ def generate_window_ces(
     *,
     az_window,
     elevation,
-    velocity,
     start,
     duration_s,
+    onsky_velocity=None,
+    az_velocity=None,
     max_block_s=None,
     sample_rate_hz=None,
     az_accel=1.0,
@@ -560,6 +561,11 @@ def generate_window_ces(
     yaml_source=None,
 ):
     """Export a native fixed-azimuth-window CES without running the scheduler.
+
+    Supply exactly one of ``onsky_velocity`` (on-sky speed) and ``az_velocity``
+    (mount azimuth rate), in deg/s. FYST converts between them. The report's
+    ``planner_inputs`` retains the inputs and both speeds from FYST under
+    ``computed_onsky_velocity`` and ``computed_az_velocity``.
 
     ``start`` is an Astropy Time or UTC ISO string. FYST validates the planner
     inputs and rounds ``duration_s`` to whole scan legs; output bounds use the
@@ -591,6 +597,8 @@ def generate_window_ces(
     )
     from fyst_trajectories.planning import plan_constant_el_scan
 
+    if (onsky_velocity is None) == (az_velocity is None):
+        raise ValueError("Specify exactly one of onsky_velocity and az_velocity (deg/s).")
     sampling = {}
     if max_block_s is not None and (not math.isfinite(max_block_s) or max_block_s <= 0):
         raise ValueError("max_block_s must be finite and positive")
@@ -615,7 +623,8 @@ def generate_window_ces(
     site = get_fyst_site()
     with _capture_fyst_warnings() as fyst_warnings:
         planned = plan_constant_el_scan(
-            field, az_window=az_window, elevation=elevation, velocity=velocity,
+            field, az_window=az_window, elevation=elevation,
+            onsky_velocity=onsky_velocity, az_velocity=az_velocity,
             duration=duration_s, site=site, start_time=start, az_accel=az_accel,
             detector_offset=detector_offset, **sampling,
         )
@@ -651,7 +660,11 @@ def generate_window_ces(
             "planner": planner,
             "planner_inputs": {
                 "az_window": window, "elevation": float(elevation),
-                "velocity": float(velocity), "start_utc": start.utc.isot,
+                "onsky_velocity": float(onsky_velocity) if onsky_velocity is not None else None,
+                "az_velocity": float(az_velocity) if az_velocity is not None else None,
+                "computed_onsky_velocity": float(planned.computed_params["onsky_velocity"]),
+                "computed_az_velocity": float(planned.computed_params["az_velocity"]),
+                "start_utc": start.utc.isot,
                 "duration_s": float(duration_s), "az_accel": float(az_accel),
                 "sample_rate_hz": float(sample_rate_hz) if sample_rate_hz is not None else None,
                 "timestep": float(planned.config.timestep),
