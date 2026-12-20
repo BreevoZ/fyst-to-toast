@@ -1,0 +1,105 @@
+# %ECSV 1.0
+# ---
+# datatype:
+# - {name: start_time, datatype: string}
+# - {name: stop_time, datatype: string}
+# - {name: boresight_angle, unit: deg, datatype: float64}
+# - {name: name, datatype: string}
+# - {name: azmin, unit: deg, datatype: float64}
+# - {name: azmax, unit: deg, datatype: float64}
+# - {name: az_final, unit: deg, datatype: float64}
+# - {name: el_final, unit: deg, datatype: float64}
+# - {name: el, unit: deg, datatype: float64}
+# - {name: scan_index, datatype: int64}
+# - {name: subscan_index, datatype: int64}
+# - {name: block_type, datatype: string}
+# - {name: scan_type, datatype: string}
+# - {name: rising, datatype: bool}
+# - {name: ra_center, datatype: float64}
+# - {name: dec_center, datatype: float64}
+# - {name: width, datatype: float64}
+# - {name: height, datatype: float64}
+# - {name: velocity, datatype: float64}
+# - {name: scan_params_json, datatype: string}
+# - {name: block_meta_json, datatype: string}
+# meta: !!omap
+# - {timeline_start_time: '2026-08-02T01:44:00.000+00:00'}
+# - {timeline_end_time: '2026-08-02T01:47:30.000+00:00'}
+# - {timeline_is_empty: false}
+# - {boresight_angle_convention: toast_roll}
+# - {site_name: FYST}
+# - {site_description: Fred Young Submillimeter Telescope on Cerro Chajnantor}
+# - {telescope_name: FYST}
+# - site_lat: !astropy.units.Quantity
+#     unit: &id001 !astropy.units.Unit {unit: deg}
+#     value: -22.985639
+# - site_lon: !astropy.units.Quantity
+#     unit: *id001
+#     value: -67.740278
+# - site_alt: !astropy.units.Quantity
+#     unit: !astropy.units.Unit {unit: m}
+#     value: 5611.8
+# - {site_nasmyth_port: right}
+# - {site_plate_scale: 13.89}
+# - {site_sun_enabled: true}
+# - {site_sun_exclusion_radius: 45.0}
+# - {site_sun_warning_radius: 50.0}
+# - {site_az_min: -180.0}
+# - {site_az_max: 360.0}
+# - {site_az_max_velocity: 3.0}
+# - {site_az_max_acceleration: 1.5}
+# - {site_el_min: 20.0}
+# - {site_el_max: 90.0}
+# - {site_el_max_velocity: 1.0}
+# - {site_el_max_acceleration: 0.75}
+# - {overhead_retune_duration: 0.0}
+# - {overhead_pointing_cal_duration: 0.0}
+# - {overhead_focus_duration: 0.0}
+# - {overhead_skydip_duration: 0.0}
+# - {overhead_planet_cal_duration: 0.0}
+# - {overhead_beam_map_duration: 0.0}
+# - {overhead_settle_time: 5.0}
+# - {overhead_min_scan_duration: 60.0}
+# - {overhead_max_scan_duration: 3600.0}
+# - {calibration_retune_cadence: 0.0}
+# - {calibration_pointing_cadence: 3600.0}
+# - {calibration_focus_cadence: 7200.0}
+# - {calibration_skydip_cadence: 10800.0}
+# - {calibration_planet_cal_cadence: 43200.0}
+# - {calibration_beam_map_cadence: null}
+# - {calibration_planet_targets: '["jupiter", "saturn", "mars", "uranus", "neptune"]'}
+# - {calibration_planet_min_elevation: 20.0}
+# - {calibration_planet_cal_scan: false}
+# - {calibration_planet_cal_passes: 3}
+# - {calibration_planet_cal_el_step: null}
+# - {calibration_planet_cal_footprint: IM0}
+# - {n_patches: 1}
+# - {time_step: 30}
+# - __serialized_columns__:
+#     az_final:
+#       __class__: astropy.units.quantity.Quantity
+#       unit: *id001
+#       value: !astropy.table.SerializedColumn {name: az_final}
+#     azmax:
+#       __class__: astropy.units.quantity.Quantity
+#       unit: *id001
+#       value: !astropy.table.SerializedColumn {name: azmax}
+#     azmin:
+#       __class__: astropy.units.quantity.Quantity
+#       unit: *id001
+#       value: !astropy.table.SerializedColumn {name: azmin}
+#     boresight_angle:
+#       __class__: astropy.units.quantity.Quantity
+#       unit: *id001
+#       value: !astropy.table.SerializedColumn {name: boresight_angle}
+#     el:
+#       __class__: astropy.units.quantity.Quantity
+#       unit: *id001
+#       value: !astropy.table.SerializedColumn {name: el}
+#     el_final:
+#       __class__: astropy.units.quantity.Quantity
+#       unit: *id001
+#       value: !astropy.table.SerializedColumn {name: el_final}
+# schema: astropy-2.0
+start_time stop_time boresight_angle name azmin azmax az_final el_final el scan_index subscan_index block_type scan_type rising ra_center dec_center width height velocity scan_params_json block_meta_json
+2026-08-02T01:44:57.909+00:00 2026-08-02T01:47:22.796+00:00 -50.0 "native CES" 134.14638757754366 150.17903446264606 134.98989062828844 nan 50.0 0 0 science constant_el True 330.0 -50.0 30.0 8.0 1.1668 {} "{""window_scan"": {""az_window"": [134.9898906282884, 149.32814556264606], ""elevation"": 50.0, ""duration"": 143.8876839763254, ""az_accel"": 1.0, ""timestep"": 1.0, ""detector_offset"": null}, ""t0_scan"": ""2026-08-02T01:44:00.000""}"

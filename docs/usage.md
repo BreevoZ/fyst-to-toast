@@ -20,8 +20,9 @@ Use `--output-dir` to choose another location.
 
 On success each command prints one line. The generators show status, block count,
 total science seconds and output directory. The writer shows file and sample counts
-and the directory. Each distinct FYST warning appears on stderr. With `--debug`,
-the generators print the full JSON report and the writer prints per-file details.
+and the directory. Each distinct FYST warning appears on stderr, with counts in
+the report's `fyst_warnings` list. With `--debug`, the generators print the full
+JSON report and the writer prints per-file details.
 
 If FYST schedules no science, `patch-to-ecsv` exits with status 1 and writes nothing.
 Add `--debug` to save the timeline and report for that run.
@@ -77,11 +78,25 @@ the native FYST block clock. `unix_time` gives the absolute UTC timestamp.
 The writer and SimFYST accept older files with unit suffixes. They reject files
 that contain both the old and new names for the same field.
 
+## Scan speeds
+
+Patch and window YAML both require `onsky_velocity` in deg/s. For CES, FYST
+computes the mount azimuth rate as `onsky_velocity / cos(elevation)`. All three
+CES templates use 0.75 deg/s at 50°. In the Deep56 examples, 50° refers to
+IM6 (planned 280 GHz position). The boresight is at about 51.66°.
+
+For Pong, `onsky_velocity` is the mean cruise speed. FYST's `PongScanConfig`
+documents peaks about 9–18% higher with four or more Fourier terms. Daisy
+holds the requested speed after its initial ramp.
+
+Only Python callers can specify the CES mount rate directly. Pass exactly one
+of `onsky_velocity` or `az_velocity` (deg/s) to `ObservingPatch` or `generate_window_ces`.
+
 ## Scheduled patches: `patch-to-ecsv`
 
 FYST's scheduler decides when to observe. A patch is a YAML file of `ObservingPatch`
-arguments plus an optional `module:`. The [templates](../examples/patches/) list every
-key FYST accepts for their scan type, with defaults:
+arguments plus an optional `module:`. The [templates](../examples/patches/) show
+the YAML keys and defaults for each scan type.
 
 | Template | Scan |
 |---|---|
@@ -90,13 +105,9 @@ key FYST accepts for their scan type, with defaults:
 | [pong.yaml](../examples/patches/pong.yaml) | Orion A field T rising, 0.5 deg/s on sky, 0.25° spacing |
 | [daisy.yaml](../examples/patches/daisy.yaml) | FYST's Orion Nebula Daisy, 0.5° radius, 0.2° turn radius, 0.3 deg/s on sky |
 
-All three CES templates use the azimuth coordinate rate `0.75 / cos(50°) ≈ 1.1668`
-deg/s for 0.75 deg/s on the sky. In both Deep56 examples, 50° is the elevation of
-the example bay IM6 (planned 280 GHz position). The boresight is at about 51.66°.
-
 The `daisy` and `pong` shortcuts start at 2027-04-28 15:58 UTC as Orion rises.
 Both keep the boresight below 60° and produce two science blocks. Daisy scans
-for 5353.002 s and Pong fits 11 full cycles (5280 s). To use the same window
+for 5355.077 s and Pong fits 11 full cycles (5280 s). To use the same window
 with a copy of the YAML, run
 
 ```bash
@@ -116,9 +127,10 @@ patch-to-ecsv --patch-file my_patch.yaml --start 2027-04-28T15:58:00 --duration-
 - Sampling uses `scan_params.timestep` (0.1 s in the templates, FYST's default when unset);
   `--sample-rate HZ` overrides it. The scheduler accepts at most 20 Hz (Go TCS minimum
   interval 0.05 s).
-- FYST warns when a pattern exceeds the mount's warning limits. It does not book a
-  scan beyond the axis limits it checks. The report lists these warnings under
-  `fyst_warnings`, including counts.
+- FYST uses Go TCS limits of 3.0 deg/s and 6.0 deg/s² in azimuth and 1.5 deg/s
+  and 1.5 deg/s² in elevation. If a CES exceeds the azimuth speed or turnaround
+  acceleration limit, `patch-to-ecsv` prints FYST's reason and exits with status 2.
+  Lower `onsky_velocity` or `scan_params.az_accel` as indicated.
 
 The Python API is `fyst_to_toast.generate.generate_trajectory`. It follows FYST:
 `overhead_model=None` means FYST's default calibrations.
@@ -131,7 +143,7 @@ from fyst_to_toast.generate import generate_trajectory, science_only_overhead
 iers.conf.auto_download = False
 patch = ObservingPatch(
     name="Orion A field T", ra_center=84.63, dec_center=-7.03,
-    width=4.63, height=5.50, scan_type="pong", velocity=0.5,
+    width=4.63, height=5.50, scan_type="pong", onsky_velocity=0.5,
     scan_params={"spacing": 0.25, "num_terms": 4, "angle": 0.0, "timestep": 0.1},
 )
 # Use the bundled IERS predictions offline, as the CLI does.
@@ -153,8 +165,8 @@ window-ces-to-ecsv --window-file examples/windows/deep56_e50_rising.yaml \
 save-trajectory-h5 "$RUN_DIR/fyst_trajectory.ecsv"
 ```
 
-The [template](../examples/windows/deep56_e50_rising.yaml) has the required `az_window`,
-`elevation`, `velocity` and the optional `az_accel`, `timestep`, `module`, `field`.
+The [template](../examples/windows/deep56_e50_rising.yaml) requires `az_window`,
+`elevation` and `onsky_velocity`. Optional keys are `az_accel`, `timestep`, `module` and `field`.
 Use `module: IM6` for one bay or `module: [IM5, IM6]` for the midpoint of two distinct bays.
 `field` only feeds FYST's drift warnings. `--max-block-s S` splits the scan into equal
 consecutive blocks of at most S seconds, one H5 file and one TOAST Observation each.

@@ -23,6 +23,11 @@ their own environment and IERS.
 
 ## Generation and ECSV
 
+Generation requires FYST >= 0.16. Both YAML loaders accept only `onsky_velocity`
+for scan speed (deg/s). For CES, FYST divides this speed by the cosine of the
+requested elevation to obtain the mount azimuth rate. Python callers can supply
+`az_velocity` instead in `ObservingPatch` or `generate_window_ces`.
+
 Both `generate_trajectory` and `generate_window_ces` return a full report dictionary.
 With the default `debug=False`, a successful scan produces only `schedule.ecsv` and
 `fyst_trajectory.ecsv`. With `debug=True` (CLI `--debug`), both save `report.json`
@@ -46,6 +51,9 @@ and `--start UTC`. The CLI sets the reference starts and defaults to a 5400-seco
 window for the `daisy` and `pong` shortcuts and 10800 seconds otherwise. The YAML templates
 set the scan parameters, including their 0.1-second timestep.
 Invalid YAML or rejected constructor arguments produce a CLI error naming the file.
+If the scheduler rejects a CES patch for exceeding a Go TCS azimuth speed or
+turnaround acceleration limit, `patch-to-ecsv` reports the reason and exits with
+status 2 before creating the output directory.
 The library has no example inputs. If the scheduler finds no science, the library
 returns a `no_science` report and the CLI exits with code 1. The default run writes
 nothing. Debug mode saves just the full timeline and report.
@@ -73,12 +81,12 @@ The `case` label remains `ces`, `daisy` or `pong`, derived from `scan_type`
 (`constant_el` maps to `ces`), preserving downstream H5 names. Other scan types
 raise `ValueError`; non-patch inputs raise `TypeError`.
 
-For FYST >= 0.15, `window-ces-to-ecsv` calls `generate_window_ces`, which
-uses the window form of `plan_constant_el_scan` and writes one block with
-`TimelineBlock.from_window_scan` without scheduler calibrations, slews or subscan splitting.
+`window-ces-to-ecsv` calls `generate_window_ces`, which uses the window form of
+`plan_constant_el_scan` without scheduler calibrations or slews. It writes one
+`TimelineBlock.from_window_scan` block by default, or splits the scan with `--max-block-s`.
 The CLI requires `--window-file PATH`,
 `--start UTC` and `--duration-s S`. The YAML mapping requires `az_window`, `elevation`
-and `velocity`; optional keys are `az_accel` (default 1.0), `timestep`, `module`
+and `onsky_velocity`. Optional keys are `az_accel` (default 1.0), `timestep`, `module`
 and `field`. Unknown/missing keys and invalid types fail before output is created.
 `module` resolves FYST's offset and records `detector_label` in the report and
 schedule header. `field` supplies exactly `ra_center`, `dec_center`, `width`,
@@ -126,9 +134,11 @@ The `generation` mapping contains plain YAML values for the requested scan.
   contains `label`, `name`, `dx_arcmin`, `dy_arcmin` and `instrument_rotation_deg`.
 - A patch stores all `ObservingPatch` fields under `patch` after the timestep override,
   plus `overhead_preset` and `requested_sample_rate_hz`.
-- A window stores the report's planner inputs, including `az_window`, `elevation`,
-  `velocity`, `az_accel`, `timestep`, `sample_rate_hz` and optional field geometry
-  (`field` is null when omitted). Only a split scan records `max_block_s`.
+- A window stores the report's `planner_inputs`, including `az_window`, `elevation`,
+  `az_accel`, `timestep`, `sample_rate_hz` and optional `field`. Exactly one of
+  `onsky_velocity` and `az_velocity` is set. The other is null. The bridge records
+  both rates from FYST as `computed_onsky_velocity` and `computed_az_velocity`.
+  Only a split scan records `max_block_s`.
 - The CLIs pass `yaml_source=(filename, sha256)`. The header stores only the basename
   in `input_file` and the digest of the exact YAML bytes parsed in `input_sha256`.
 
@@ -179,7 +189,11 @@ all 18 datasets in `/shared` from `trajectory_h5.SHARED_UNITS`. The string
 
 JSON `trajectory_info` records the input hash, case, start time, block, roll
 source/convention, sample rate, and adapter policies.
-Each block also carries `trajectory_info.generation` if the input ECSV has it.
+When present, the ECSV `generation` mapping passes unchanged into each block's
+`trajectory_info.generation`, including any legacy `velocity` value. On replay,
+FYST reads the `velocity` column of older CES schedules as the mount azimuth rate.
+The H5 writer and SimFYST copy the signed `az_velocity` samples as
+`fyst_az_velocity` in deg/s without deriving rates from metadata.
 `trajectory_info.sample_rate_hz` is `1 / block.native_timestep_s`, which may
 differ slightly from the requested rate because FYST supplies the native grid.
 JSON `shared_array_sha256` hashes each shared array's contiguous bytes.
@@ -222,7 +236,7 @@ The tolerance must be finite and nonnegative; invalid values raise `ValueError`
 before loading or creating an Observation. A mismatch raises `RuntimeError`
 with the file and both rates; malformed metadata and clocks still raise `ValueError`.
 If the stored rate is absent, legacy files fall back to the timestamp-derived rate.
-Both bundled fixtures have a stored rate. `simfyst_info.rate_check` records the
+Both bundled H5 fixtures have a stored rate. `simfyst_info.rate_check` records the
 timestamp comparison; `stored_rate_check` records the stored-rate comparison and
 its `source` (`trajectory_info.sample_rate_hz` or `timestamps` for the fallback).
 Both records contain `nominal_rate_hz`, the compared value as `actual_rate_hz`,
