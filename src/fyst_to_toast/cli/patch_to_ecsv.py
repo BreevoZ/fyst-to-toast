@@ -222,10 +222,13 @@ def main():
                 yaml_source=yaml_source,
             )
     except ValueError as error:
-        # FYST uses a plain ValueError for the scheduler's sample interval limit.
-        if not str(error).startswith("patches whose sample interval is under the Go TCS /path minimum of "):
-            raise
-        parser.error(str(error))
+        # FYST uses plain ValueError for these two scheduler refusals.
+        message = str(error)
+        if message.startswith("constant-elevation patches whose scan can never be run: "):
+            parser.error(f"{message}\nHint: lower onsky_velocity or az_accel.")
+        if message.startswith("patches whose sample interval is under the Go TCS /path minimum of "):
+            parser.error(message)
+        raise
     finish_generation(report, folder, debug=args.debug)
 
 

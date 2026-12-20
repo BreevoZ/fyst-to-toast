@@ -29,22 +29,39 @@ def offline_geometry():
         yield
 
 
-@pytest.fixture
-def fast_pong():
-    return ObservingPatch(
+def _fast_pong(folder, *, debug=False):
+    patch = ObservingPatch(
         name="fast small Pong", ra_center=185, dec_center=-35,
         width=1, height=1, scan_type="pong", onsky_velocity=0.4,
         scan_params={"spacing": 0.1, "num_terms": 4, "timestep": 0.1},
     )
+    return generate.generate_trajectory(
+        patch, folder, start="2026-03-15T04:00:00", duration_s=1800, debug=debug,
+    )
 
 
+def _fast_window(folder, *, debug=False):
+    # FYST 0.16 screens out over-limit Pong scans before replay. The window
+    # planner warns and exports. At 10 Hz the peak from two azimuth position
+    # gradients is 6.5272 deg/s^2, above the site's 6.0 deg/s^2 limit.
+    return generate.generate_window_ces(
+        folder, az_window=(50, 76), elevation=50, onsky_velocity=0.75, az_accel=5.0,
+        start="2026-08-13T03:48:45.147", duration_s=120, sample_rate_hz=10, debug=debug,
+    )
+
+
+WARNING_CASES = [
+    pytest.param(_fast_pong, PointingWarning, id="pong"),
+    pytest.param(_fast_window, AccelerationLimitWarning, id="window"),
+]
+
+
+@pytest.mark.parametrize("run,expected", WARNING_CASES)
 @pytest.mark.parametrize("debug", [False, True])
-def test_fast_pong_records_and_forwards_warnings(tmp_path, fast_pong, debug):
+def test_records_and_forwards_warnings(tmp_path, run, expected, debug):
     with warnings.catch_warnings(record=True) as displayed:
         warnings.simplefilter("always")
-        report = generate.generate_trajectory(
-            fast_pong, tmp_path, start="2026-03-15T04:00:00", duration_s=1800, debug=debug,
-        )
+        report = run(tmp_path, debug=debug)
     assert report["status"] == "complete"
     counts = Counter(
         (item.category.__name__, str(item.message)) for item in displayed
@@ -54,7 +71,7 @@ def test_fast_pong_records_and_forwards_warnings(tmp_path, fast_pong, debug):
         {"category": category, "message": message, "count": count}
         for (category, message), count in counts.items()
     ]
-    assert any(category == "AccelerationLimitWarning" and count > 0
+    assert any(category == expected.__name__ and count > 0
                for (category, _), count in counts.items())
     if debug:
         assert json.loads((tmp_path / "report.json").read_text())["fyst_warnings"] == report["fyst_warnings"]
@@ -75,15 +92,14 @@ def test_no_fyst_warnings_records_empty_list(tmp_path, quickstart, duration, sta
     assert json.loads((tmp_path / "report.json").read_text())["fyst_warnings"] == []
 
 
-def test_acceleration_error_filter_still_raises(tmp_path, fast_pong):
+@pytest.mark.parametrize("run,expected", WARNING_CASES)
+def test_warning_error_filter_still_raises(tmp_path, run, expected):
     with warnings.catch_warnings():
-        warnings.simplefilter("error", AccelerationLimitWarning)
+        warnings.simplefilter("error", expected)
         original_handler = warnings.showwarning
         original_filters = warnings.filters[:]
-        with pytest.raises(AccelerationLimitWarning):
-            generate.generate_trajectory(
-                fast_pong, tmp_path, start="2026-03-15T04:00:00", duration_s=1800,
-            )
+        with pytest.raises(expected):
+            run(tmp_path)
         assert warnings.showwarning is original_handler
         assert warnings.filters == original_filters
 

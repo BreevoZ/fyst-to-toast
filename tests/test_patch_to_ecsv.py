@@ -16,6 +16,7 @@ pytest.importorskip("fyst_trajectories", exc_type=ImportError)
 
 import yaml
 from astropy.table import QTable
+from fyst_trajectories import get_fyst_site
 from fyst_trajectories.overhead import ObservingPatch, OverheadModel
 
 from fyst_to_toast.generate import science_only_overhead
@@ -58,7 +59,8 @@ def test_window_template_loads(quickstart):
 @pytest.mark.parametrize("case,seconds,counts", [
     # Pong fits seven and four complete 480 s cycles. Daisy uses the remaining time after slews.
     ("pong", "5280.000", [33601, 19201]),
-    ("daisy", "5353.002", [36000, 17530]),
+    # Faster FYST 0.16 slews start Daisy 1.501 s earlier and allow 21 more samples.
+    ("daisy", "5355.077", [36000, 17551]),
 ])
 def test_orion_shortcuts_within_mount_limits(quickstart, tmp_path, monkeypatch, capsys, case, seconds, counts):
     monkeypatch.setattr(sys, "argv", ["patch-to-ecsv", case, "--output-dir", str(tmp_path)])
@@ -72,16 +74,17 @@ def test_orion_shortcuts_within_mount_limits(quickstart, tmp_path, monkeypatch, 
     assert generation["duration_s"] == 5400
     assert samples["el"].value.max() < 60
     assert [b["samples"] for b in samples.meta["blocks"]] == counts
+    limits = get_fyst_site().telescope_limits
     for block in samples.meta["blocks"]:
         # Differentiate inside each native block, never across the gap.
         part = samples[block["first"]:block["last"]]
         times = part["block_time"].value
-        for axis, speed, accel in [("az", 3, 1.5), ("el", 1, 0.75)]:
+        for axis, limit in [("az", limits.azimuth), ("el", limits.elevation)]:
             velocity = part[f"{axis}_velocity"].value
             np.testing.assert_allclose(velocity, np.gradient(part[axis].value, times),
                                        rtol=0, atol=1e-10)
-            assert np.max(np.abs(velocity)) <= speed
-            assert np.max(np.abs(np.gradient(velocity, times))) <= accel
+            assert np.max(np.abs(velocity)) <= limit.max_velocity
+            assert np.max(np.abs(np.gradient(velocity, times))) <= limit.max_acceleration
 
 
 @pytest.fixture
@@ -161,8 +164,8 @@ def test_cli_default_summary_and_warnings(quickstart, custom_patch_file, tmp_pat
     blocks = QTable.read(folder / "fyst_trajectory.ecsv").meta["blocks"]
     seconds = sum(b["stop_s"] - b["start_s"] for b in blocks)
     assert console.out == f"complete | 1 science block | {seconds:.3f} s | {folder}\n"
-    assert "PointingWarning:" in console.err
-    assert "AccelerationLimitWarning:" in console.err
+    assert "PointingWarning: High elevation" in console.err
+    assert "AccelerationLimitWarning:" not in console.err
     assert len(console.err.splitlines()) == len(set(console.err.splitlines()))
 
 
@@ -179,6 +182,31 @@ def test_cli_reports_go_tcs_rate_limit(quickstart, tmp_path, monkeypatch, capsys
         "native CES (timestep 0.04 s)\n"
     )
     assert "Traceback" not in stderr
+
+
+@pytest.mark.parametrize("key,value,quantity", [
+    ("onsky_velocity", 2.0, "velocity"), ("az_accel", 5.0, "acceleration"),
+])
+def test_cli_reports_too_fast_ces(quickstart, tmp_path, monkeypatch, capsys, key, value, quantity):
+    data = yaml.safe_load((quickstart.PATCH_DIR / "ces.yaml").read_text())
+    target = data["scan_params"] if key == "az_accel" else data
+    target[key] = value
+    path = tmp_path / "too_fast.yaml"
+    path.write_text(yaml.safe_dump(data))
+    folder = tmp_path / "generated"
+    monkeypatch.setattr(sys, "argv", [
+        "patch-to-ecsv", "--patch-file", str(path), "--start", quickstart.DEFAULT_START["ces"],
+        "--output-dir", str(folder),
+    ])
+    with pytest.raises(SystemExit) as error:
+        quickstart.main()
+    assert error.value.code == 2
+    stderr = capsys.readouterr().err
+    assert f"{data['name']}: {key} {value}" in stderr
+    assert f"Go TCS azimuth {quantity} limit" in stderr
+    assert stderr.endswith("Hint: lower onsky_velocity or az_accel.\n")
+    assert "Traceback" not in stderr
+    assert not folder.exists()
 
 
 @pytest.mark.parametrize("case", ["ces", "pong"])
