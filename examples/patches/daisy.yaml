@@ -8,7 +8,7 @@ dec_center: -5.39
 width: 1.5
 height: 1.5
 scan_type: daisy
-velocity: 0.3             # on-sky speed in deg/s
+onsky_velocity: 0.3       # on-sky speed in deg/s
 # priority: 1.0           # only matters with several patches
 # weight: 1.0
 scan_params:

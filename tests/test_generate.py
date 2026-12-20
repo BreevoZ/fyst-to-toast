@@ -361,7 +361,7 @@ def test_custom_patch_and_sampling_override(tmp_path, timestep, rate):
     params["angle"] = 15.0  # Keep a key after timestep to check override ordering.
     patch = ObservingPatch(
         name="custom small Pong", ra_center=185, dec_center=-35,
-        width=1.2, height=1.0, scan_type="pong", velocity=0.3,
+        width=1.2, height=1.0, scan_type="pong", onsky_velocity=0.3,
         scan_params=params,
     )
     original = replace(patch)
@@ -457,6 +457,18 @@ def export_patch(tmp_path, quickstart):
         solar_system_ephemeris.set("builtin"),
     ):
         yield run
+
+
+def test_python_ces_preserves_az_velocity(tmp_path, quickstart):
+    patch = replace(quickstart.example_patch("ces"), onsky_velocity=None, az_velocity=1.0)
+    with iers.conf.set_temp("auto_download", False), solar_system_ephemeris.set("builtin"):
+        generate_trajectory(
+            patch, tmp_path, start=quickstart.DEFAULT_START["ces"], duration_s=1800,
+            overhead_model=science_only_overhead(),
+        )
+    samples = QTable.read(tmp_path / "fyst_trajectory.ecsv")
+    assert samples.meta["generation"]["patch"] == asdict(patch)
+    assert np.max(np.abs(samples["az_velocity"].value)) == pytest.approx(patch.az_velocity)
 
 
 @pytest.mark.parametrize("filename", ["full_timeline.ecsv", "schedule.ecsv"])

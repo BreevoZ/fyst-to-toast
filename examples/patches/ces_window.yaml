@@ -13,7 +13,7 @@ dec_center: -3
 width: 60
 height: 14
 scan_type: constant_el
-velocity: 1.1668          # Azimuth rate = 0.75 deg/s on sky / cos(50 deg).
+onsky_velocity: 0.75      # FYST sets the azimuth rate to 0.75 / cos(El) deg/s.
 elevation: 50             # Module elevation. FYST adjusts the boresight to hold it.
 scan_params:
   az_min: 50              # give both; az_min < az_max; across 0/360 write e.g. [355, 370]

@@ -17,16 +17,18 @@ Examples (from the repository root):
   patch-to-ecsv --patch-file examples/patches/ces_window.yaml \
       --start 2026-08-13T03:20:45.147 --duration-s 16080
 
-YAML accepts ObservingPatch arguments. Use module: IM6 for one Prime-Cam bay
+Patch YAML requires onsky_velocity (on-sky deg/s) for every scan type.
+For CES, FYST divides this speed by cos(elevation) to get the azimuth rate.
+Use module: IM6 for one Prime-Cam bay
 or module: [IM5, IM6] for the midpoint of two bays. See examples/patches/.
-Minimal CES (angles in deg, velocity in deg/s, timestep in s):
+Minimal CES (angles in deg, timestep in s):
   name: my CES
   ra_center: 330
   dec_center: -50
   width: 30
   height: 8
   scan_type: constant_el
-  velocity: 1.1668  # 0.75 deg/s on sky / cos(50 deg)
+  onsky_velocity: 0.75
   elevation: 50
   scan_params: {timestep: 0.1, az_accel: 1.0}
 
@@ -69,6 +71,11 @@ def _load_patch_with_module(path):
         data, yaml_source = read_yaml_input(path)
         if not isinstance(data, Mapping):
             raise ValueError("expected a YAML mapping of ObservingPatch arguments")
+        for key in ("velocity", "az_velocity"):
+            if key in data:
+                raise ValueError(f"Unsupported YAML key {key!r}. Use onsky_velocity (on-sky deg/s).")
+        if "onsky_velocity" not in data:
+            raise ValueError("Patch YAML requires onsky_velocity (on-sky deg/s).")
         if "module" in data:
             offset, label = resolve_module(data.pop("module"))
             return make_observing_patch(data, detector_offset=offset), label, yaml_source

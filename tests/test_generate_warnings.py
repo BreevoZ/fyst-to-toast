@@ -33,7 +33,7 @@ def offline_geometry():
 def fast_pong():
     return ObservingPatch(
         name="fast small Pong", ra_center=185, dec_center=-35,
-        width=1, height=1, scan_type="pong", velocity=0.4,
+        width=1, height=1, scan_type="pong", onsky_velocity=0.4,
         scan_params={"spacing": 0.1, "num_terms": 4, "timestep": 0.1},
     )
 

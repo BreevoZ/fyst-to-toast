@@ -9,7 +9,7 @@ FYST scheduler ─► schedule.ecsv ──────────────�
                └► fyst_trajectory.ecsv ─► one H5 per block ─► SimFYST (CES, Daisy, Pong)
 ```
 
-Experimental **0.5.0**, tested with TOAST 3.0.5 and FYST trajectories 0.15.0. Serial only
+Experimental **0.5.0**, tested with TOAST 3.0.5 and FYST trajectories 0.16.0. Serial only
 (no MPI); the included focalplanes are demonstrations.
 
 ## Installation
@@ -18,7 +18,7 @@ In a Python 3.10+ environment that already has TOAST (setuptools 77+), from a cl
 
 ```bash
 python -m pip install --no-deps --no-build-isolation -e .
-python -m pip install "fyst-trajectories @ git+https://github.com/ccatobs/fyst-trajectories.git@v0.15.0"
+python -m pip install "fyst-trajectories @ git+https://github.com/ccatobs/fyst-trajectories.git@v0.16.0"
 export MPI_DISABLE=1 OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1  # before importing NumPy/TOAST
 ```
 

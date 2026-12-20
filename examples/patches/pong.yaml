@@ -8,7 +8,7 @@ dec_center: -7.03
 width: 4.63
 height: 5.50
 scan_type: pong
-velocity: 0.5             # on-sky speed
+onsky_velocity: 0.5       # on-sky speed
 # priority: 1.0           # only matters with several patches
 # weight: 1.0
 scan_params:

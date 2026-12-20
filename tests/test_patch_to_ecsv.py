@@ -7,7 +7,6 @@ for key in ("MPI_DISABLE", "OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS"):
 
 import hashlib
 import json
-import math
 import sys
 
 import numpy as np
@@ -33,14 +32,12 @@ def test_template_loads(quickstart, case, scan_type, timestep_index):
     assert patch.scan_params["timestep"] == 0.1
     assert list(patch.scan_params)[timestep_index] == "timestep"
     assert patch == quickstart.load_patch(path)
-    if case == "ces":
-        # CES takes an azimuth rate rounded to four decimals for 0.75 deg/s on sky.
-        assert patch.velocity == 1.1668
-        assert patch.velocity * math.cos(math.radians(patch.elevation)) == pytest.approx(0.75, abs=5e-6)
-    elif case == "daisy":
+    assert patch.az_velocity is None
+    assert patch.onsky_velocity == {"ces": 0.75, "daisy": 0.3, "pong": 0.5}[case]
+    if case == "daisy":
         # FYST's Orion Nebula example, with a box covering the full petal reach.
         assert (patch.ra_center, patch.dec_center) == (83.82, -5.39)
-        assert (patch.width, patch.height, patch.velocity) == (1.5, 1.5, 0.3)
+        assert (patch.width, patch.height) == (1.5, 1.5)
         assert patch.scan_params == {
             "radius": 0.5, "turn_radius": 0.2, "avoidance_radius": 0.0,
             "start_acceleration": 0.5, "timestep": 0.1,
@@ -55,7 +52,7 @@ def test_window_template_loads(quickstart):
     assert (patch.scan_params["az_min"], patch.scan_params["az_max"]) == (50, 76)
     # The Deep56 template targets the planned 280 GHz position at El 50.
     assert patch.detector_offset == get_primecam_offset("IM6")
-    assert (patch.velocity, patch.elevation) == (1.1668, 50)
+    assert (patch.onsky_velocity, patch.az_velocity, patch.elevation) == (0.75, None, 50)
 
 
 @pytest.mark.parametrize("case,seconds,counts", [
@@ -92,7 +89,7 @@ def custom_patch_file(tmp_path):
     path = tmp_path / "small_field.yaml"
     path.write_text(
         "name: custom YAML Pong\nra_center: 185\ndec_center: -35\n"
-        "width: 1.2\nheight: 1.0\nscan_type: pong\nvelocity: 0.3\n"
+        "width: 1.2\nheight: 1.0\nscan_type: pong\nonsky_velocity: 0.3\n"
         "scan_params:\n  spacing: 0.1\n  num_terms: 4\n"
         "  timestep: 0.25\n  angle: 15.0\n"
     )
@@ -290,6 +287,26 @@ def test_cli_requires_one_input_and_custom_start(quickstart, tmp_path, monkeypat
         quickstart.main()
     assert error.value.code == 2
     assert message in capsys.readouterr().err
+    assert not folder.exists()
+
+
+@pytest.mark.parametrize("key", ["velocity", "az_velocity"])
+def test_cli_rejects_non_sky_speed(quickstart, tmp_path, monkeypatch, capsys, key):
+    data = yaml.safe_load((quickstart.PATCH_DIR / "ces.yaml").read_text())
+    data[key] = data.pop("onsky_velocity")
+    path = tmp_path / "patch.yaml"
+    path.write_text(yaml.safe_dump(data))
+    folder = tmp_path / "generated"
+    monkeypatch.setattr(sys, "argv", [
+        "patch-to-ecsv", "--patch-file", str(path), "--start", quickstart.DEFAULT_START["ces"],
+        "--output-dir", str(folder),
+    ])
+    with pytest.raises(SystemExit) as error:
+        quickstart.main()
+    assert error.value.code == 2
+    stderr = capsys.readouterr().err
+    assert str(path) in stderr and repr(key) in stderr
+    assert "onsky_velocity (on-sky deg/s)" in stderr
     assert not folder.exists()
 
 

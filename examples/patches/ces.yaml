@@ -8,7 +8,7 @@ dec_center: -50
 width: 30                 # field size on the sky
 height: 8
 scan_type: constant_el
-velocity: 1.1668          # Azimuth rate = 0.75 deg/s on sky / cos(50 deg).
+onsky_velocity: 0.75      # FYST sets the azimuth rate to 0.75 / cos(El) deg/s.
 elevation: 50             # scan elevation (the module's when `module` is set)
 # priority: 1.0           # lower = more urgent; only matters with several patches
 # weight: 1.0             # higher = preferred; only matters with several patches
